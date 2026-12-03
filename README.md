@@ -6,6 +6,8 @@
 - MyGo 原生 UI（无 WebView）
 - Lobe MyGo 组件库
 
+![解乱 Unmoji 主界面：自动检测源编码并预览修复后的文件名](docs/screenshots/unmoji.png)
+
 ## 运行
 
 ```bash
