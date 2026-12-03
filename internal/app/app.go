@@ -46,7 +46,6 @@ type App struct {
 	checked  []bool
 	selDirty bool
 	table    ui.ListState
-	selected int
 	query    string
 	filter   int // 0 all, 1 changed, 2 warnings, 3 selected, 4 skipped
 	viewRows []int
@@ -105,7 +104,6 @@ func New() *App {
 		preserveTimes: true,
 		preservePerms: true,
 		skipJunk:      true,
-		selected:      -1,
 		conflict:      "rename",
 		destExists:    map[int]bool{},
 		entryEnc:      map[int]encoding.ID{},
@@ -248,7 +246,6 @@ func (a *App) open(path, password string) {
 			a.rows = nil
 			a.report = nil
 			a.showReport = false
-			a.selected = -1
 			a.destPath = filepath.Dir(path)
 			a.loading = false
 			a.rebuild()
@@ -341,7 +338,6 @@ func (a *App) setFormat(id string) {
 	for i := range a.checked {
 		a.checked[i] = true
 	}
-	a.selected = -1
 	a.loadErr = ""
 	a.detectAndRebuild()
 }

@@ -299,9 +299,6 @@ func destOptions() []field.SelectOption {
 
 func (a *App) toolbar(c *ui.Context) {
 	a.viewRows = a.filteredRows()
-	if a.selected >= len(a.viewRows) {
-		a.selected = -1
-	}
 	tk := theme.TokensOf(c)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
@@ -316,7 +313,6 @@ func (a *App) toolbar(c *ui.Context) {
 			}
 			if action.Button(c, label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
 				a.filter = i
-				a.selected = -1
 			}
 		}
 		for _, mode := range []struct {
@@ -329,7 +325,6 @@ func (a *App) toolbar(c *ui.Context) {
 			}
 			if action.Button(c, mode.label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
 				a.treeMode = mode.tree
-				a.selected = -1
 			}
 		}
 		ui.Box(c).Grow(1)
@@ -356,7 +351,6 @@ func (a *App) tableCard(c *ui.Context) {
 			{Title: "修改时间", ID: "time", Width: 142},
 			{Title: "编码", ID: "enc", Width: 64},
 		}
-		a.table.Selected = &a.selected
 		a.table.CellMenu = func(m *ui.Menu, row, col int) {
 			if row >= 0 && row < len(a.viewRows) {
 				a.buildEntryMenu(m, a.viewRows[row])

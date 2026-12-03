@@ -117,11 +117,7 @@ func (a *App) buildTree() []treeRow {
 func (a *App) treeCard(c *ui.Context) {
 	tk := theme.TokensOf(c)
 	a.treeView = a.buildTree()
-	if a.selected >= len(a.treeView) {
-		a.selected = -1
-	}
 	a.treeList.Key = func(i int) any { return a.treeView[i].path }
-	a.treeList.Selected = &a.selected
 
 	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Grow(1).Basis(0).MinHeight(0).
 		Clip().Children(func() {
@@ -141,9 +137,7 @@ func (a *App) treeCard(c *ui.Context) {
 				r = a.rows[n.idx]
 			}
 			rowEl := ui.Row(row.Context).Height(34).Padding(0, 8).Gap(8).AlignItems(ui.Center)
-			if row.Selected() {
-				rowEl.Background(tk.FillSecondary)
-			} else if rowEl.Hovered() {
+			if rowEl.Hovered() {
 				rowEl.Background(tk.FillQuaternary)
 			}
 			rowEl.Children(func() {
