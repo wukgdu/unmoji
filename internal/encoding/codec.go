@@ -42,6 +42,11 @@ const (
 	KOI8R     ID = "koi8-r"
 	MacRoman  ID = "macroman"
 	Raw       ID = "raw"
+
+	// Global is a marker for a per-entry choice: use the app's current global
+	// source encoding instead of the entry's Unicode name. It is not a codec
+	// and never appears in Codecs.
+	Global ID = "global"
 )
 
 // ErrUnknownEncoding is returned for an ID that is not registered.
@@ -96,6 +101,9 @@ func Lookup(id ID) (Codec, bool) {
 
 // Label returns the codec's menu label, falling back to the ID.
 func Label(id ID) string {
+	if id == Global {
+		return "全局"
+	}
 	if c, ok := Lookup(id); ok {
 		return c.Label
 	}

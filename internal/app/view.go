@@ -349,12 +349,7 @@ func (a *App) tableCard(c *ui.Context) {
 			{Title: "解压后文件名", ID: "fixed"},
 			{Title: "大小", ID: "size", Width: 88, Align: ui.End},
 			{Title: "修改时间", ID: "time", Width: 142},
-			{Title: "编码", ID: "enc", Width: 64},
-		}
-		a.table.CellMenu = func(m *ui.Menu, row, col int) {
-			if row >= 0 && row < len(a.viewRows) {
-				a.buildEntryMenu(m, a.viewRows[row])
-			}
+			{Title: "源编码", ID: "enc", Width: 140},
 		}
 		ui.Table(c, &a.table, cols, len(a.viewRows), func(row, col int) {
 			idx := a.viewRows[row]
@@ -409,8 +404,11 @@ func (a *App) tableCard(c *ui.Context) {
 				}
 				ui.Text(c, ts).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 			case 7:
-				label, color, tip := entryEncoding(r, tk)
-				ui.Text(c, label).FontSize(11).TextColor(color).SingleLine().Tooltip(tip)
+				if r.Entry.IsDir {
+					ui.Text(c, "—").FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				} else {
+					a.entrySourceSelect(c, idx, r, 118)
+				}
 			}
 		}).Grow(1).Basis(0).MinHeight(0)
 	})
@@ -429,14 +427,63 @@ func rowStatus(r extract.Row, tk *theme.Tokens) (string, ui.Color) {
 	}
 }
 
-func entryEncoding(r extract.Row, tk *theme.Tokens) (label string, color ui.Color, tip string) {
-	if r.Entry.NameUTF8 || r.Entry.UnicodeName != "" {
-		return "Unicode", tk.TextTertiary, "文件名已经是 Unicode"
+func (a *App) entrySourceSelect(c *ui.Context, idx int, r extract.Row, width float32) {
+	current := entryEncodingValue(r)
+	label := entryEncodingLabel(r)
+	tip := "此文件使用全局源编码：" + encoding.Label(a.sourceEnc)
+	switch {
+	case r.Override == encoding.Global:
+		// The trigger says 全局, and the tooltip names the actual global encoding.
+	case r.Override != "" && r.Override != encoding.Auto:
+		tip = "此文件单独使用 " + encoding.Label(r.Override)
+	case r.Entry.NameUTF8 || r.Entry.UnicodeName != "":
+		tip = "此文件已是 UTF-8"
+	}
+	c.Key(fmt.Sprintf("entry-enc-%d", idx))
+	selectMenuLabeled(c, &current, entryEncodingOptions(), width, label).Tooltip(tip)
+	if current != entryEncodingValue(r) {
+		a.setEntryEncoding(idx, encoding.ID(current))
+	}
+}
+
+// entryEncodingLabel is what the per-row select shows: 全局 when the entry
+// follows the global choice, UTF-8 for an untouched Unicode name, otherwise
+// the concrete override.
+func entryEncodingLabel(r extract.Row) string {
+	if r.Override == encoding.Global {
+		return "全局"
 	}
 	if r.Override != "" && r.Override != encoding.Auto {
-		return shortEncoding(r.Override), tk.Primary, "此文件单独使用 " + encoding.Label(r.Override)
+		return shortEncoding(r.Override)
 	}
-	return "全局", tk.TextTertiary, "使用源编码下拉框的选择"
+	if r.Entry.NameUTF8 || r.Entry.UnicodeName != "" {
+		return "UTF-8"
+	}
+	return "全局"
+}
+
+func entryEncodingValue(r extract.Row) string {
+	if r.Override == encoding.Global {
+		return ""
+	}
+	if r.Override != "" && r.Override != encoding.Auto {
+		return string(r.Override)
+	}
+	if r.Entry.NameUTF8 || r.Entry.UnicodeName != "" {
+		return string(encoding.UTF8)
+	}
+	return ""
+}
+
+func entryEncodingOptions() []field.SelectOption {
+	opts := []field.SelectOption{{Value: "", Label: "全局"}}
+	for _, c := range encoding.Codecs() {
+		if c.ID == encoding.Auto || c.ID == encoding.Raw {
+			continue
+		}
+		opts = append(opts, field.SelectOption{Value: string(c.ID), Label: shortEncoding(c.ID)})
+	}
+	return opts
 }
 
 func shortEncoding(id encoding.ID) string {
@@ -512,7 +559,7 @@ func (a *App) footer(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, "解压位置每次询问 · 右键文件可单独指定编码").FontSize(12).TextColor(tk.TextSecondary)
+			ui.Text(c, "解压位置每次询问 · 源编码列可单独指定").FontSize(12).TextColor(tk.TextSecondary)
 			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 警告 %d",
 				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Warnings)).
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()

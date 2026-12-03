@@ -165,13 +165,20 @@ func Build(entries []archive.Entry, opt Options) ([]Row, Stats) {
 func decodeName(e archive.Entry, source, override encoding.ID) (name, naive string, warnings []string) {
 	raw := e.RawName
 	switch {
-	case e.UnicodeName != "":
-		return e.UnicodeName, e.UnicodeName, nil
-	case e.NameUTF8:
-		return string(raw), string(raw), nil
-	}
-	if override != "" && override != encoding.Auto {
+	case override == encoding.Global:
+		// Use the global source on the raw bytes even when the format marked
+		// the name as Unicode. This is what the per-entry "全局" choice means.
+	case override != "" && override != encoding.Auto:
+		// An explicit encoding wins even for names the format marked as
+		// Unicode: the raw bytes may be a second, broken encoding layer.
 		source = override
+	default:
+		switch {
+		case e.UnicodeName != "":
+			return e.UnicodeName, e.UnicodeName, nil
+		case e.NameUTF8:
+			return string(raw), string(raw), nil
+		}
 	}
 	naive = strings.ToValidUTF8(string(raw), "\uFFFD")
 	if source == encoding.Auto {

@@ -15,6 +15,13 @@ import (
 // the encoding menu spills past the window. This keeps the same trigger and
 // options, and puts them in a Scroll.
 func selectMenu(c *ui.Context, selected *string, options []field.SelectOption, width float32) ui.Element {
+	return selectMenuLabeled(c, selected, options, width, "")
+}
+
+// selectMenuLabeled is selectMenu with a fixed label in the trigger, while the
+// options keep their own labels. entrySourceSelect uses it to show the
+// effective encoding instead of the "follow the global encoding" option text.
+func selectMenuLabeled(c *ui.Context, selected *string, options []field.SelectOption, width float32, triggerLabel string) ui.Element {
 	tk := theme.TokensOf(c)
 	sel := ui.SelectBase(c, selected)
 
@@ -35,6 +42,8 @@ func selectMenu(c *ui.Context, selected *string, options []field.SelectOption, w
 	tr.Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 			switch {
+			case triggerLabel != "":
+				ui.Text(c, triggerLabel).SingleLine()
 			case current != nil:
 				if current.Icon != nil {
 					ui.Icon(c, current.Icon).TextColor(tk.TextSecondary)

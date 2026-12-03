@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
 )
@@ -50,5 +51,59 @@ func TestAnswerConflictApplyAll(t *testing.T) {
 	}
 	if a.showConflict {
 		t.Error("conflict modal still open")
+	}
+}
+
+func TestEntryEncodingValue(t *testing.T) {
+	if got := entryEncodingValue(extract.Row{Entry: archive.Entry{NameUTF8: true}}); got != "utf-8" {
+		t.Errorf("unicode value = %q, want utf-8", got)
+	}
+	r := extract.Row{Entry: archive.Entry{NameUTF8: true}, Override: encoding.GBK}
+	if got := entryEncodingValue(r); got != "gbk" {
+		t.Errorf("override value = %q, want gbk", got)
+	}
+	if got := entryEncodingValue(extract.Row{}); got != "" {
+		t.Errorf("global value = %q, want empty", got)
+	}
+	r = extract.Row{Entry: archive.Entry{NameUTF8: true}, Override: encoding.Global}
+	if got := entryEncodingValue(r); got != "" {
+		t.Errorf("forced global value = %q, want empty", got)
+	}
+}
+
+func TestUnicodeEntryCanChooseGlobal(t *testing.T) {
+	a := New()
+	a.entries = []archive.Entry{{
+		RawName: []byte("项目/报告.txt"), Name: "项目/报告.txt", NameUTF8: true,
+	}}
+	a.sourceEnc = encoding.GB18030
+	a.checked = []bool{true}
+	a.rebuild()
+	if got := entryEncodingValue(a.rows[0]); got != "utf-8" {
+		t.Fatalf("default value = %q, want utf-8", got)
+	}
+	a.setEntryEncoding(0, "")
+	if got := entryEncodingValue(a.rows[0]); got != "" {
+		t.Fatalf("after choosing global = %q, want empty", got)
+	}
+	if a.rows[0].Override != encoding.Global {
+		t.Fatalf("override = %q, want Global", a.rows[0].Override)
+	}
+}
+
+func TestEntryEncodingLabel(t *testing.T) {
+	if got := entryEncodingLabel(extract.Row{}); got != "全局" {
+		t.Errorf("legacy default = %q, want 全局", got)
+	}
+	if got := entryEncodingLabel(extract.Row{Override: encoding.GBK}); got != "GBK" {
+		t.Errorf("legacy override = %q, want GBK", got)
+	}
+	unicode := extract.Row{Entry: archive.Entry{NameUTF8: true}}
+	if got := entryEncodingLabel(unicode); got != "UTF-8" {
+		t.Errorf("unicode default = %q, want UTF-8", got)
+	}
+	unicode.Override = encoding.Global
+	if got := entryEncodingLabel(unicode); got != "全局" {
+		t.Errorf("unicode global = %q, want 全局", got)
 	}
 }

@@ -128,7 +128,7 @@ func (a *App) treeCard(c *ui.Context) {
 			ui.Text(c, "目标").FontSize(11).TextColor(tk.TextTertiary).Width(56)
 			ui.Text(c, "大小").FontSize(11).TextColor(tk.TextTertiary).Width(88).TextAlign(ui.End)
 			ui.Text(c, "修改时间").FontSize(11).TextColor(tk.TextTertiary).Width(132)
-			ui.Text(c, "编码").FontSize(11).TextColor(tk.TextTertiary).Width(64)
+			ui.Text(c, "源编码").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 		})
 		ui.List(c, &a.treeList, len(a.treeView)).Grow(1).Basis(0).MinHeight(0).Rows(func(row ui.ListRow) {
 			n := a.treeView[row.Index]
@@ -186,7 +186,7 @@ func (a *App) treeCard(c *ui.Context) {
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(88).TextAlign(ui.End)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(132)
-					ui.Text(row.Context, "—").FontSize(11).TextColor(tk.TextTertiary).Width(64)
+					ui.Text(row.Context, "—").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 				} else {
 					label, color := rowStatus(r, tk)
 					ui.Text(row.Context, label).FontSize(12).TextColor(color).Width(56).SingleLine()
@@ -201,13 +201,9 @@ func (a *App) treeCard(c *ui.Context) {
 						ts = r.Entry.ModTime.Format("2006-01-02 15:04")
 					}
 					ui.Text(row.Context, ts).FontSize(12).TextColor(tk.TextTertiary).Width(132).SingleLine()
-					label, color, tip := entryEncoding(r, tk)
-					ui.Text(row.Context, label).FontSize(11).TextColor(color).Width(64).SingleLine().Tooltip(tip)
+					a.entrySourceSelect(row.Context, n.idx, r, 118)
 				}
 			})
-			if n.idx >= 0 {
-				rowEl.ContextMenu(func(m *ui.Menu) { a.buildEntryMenu(m, n.idx) })
-			}
 		})
 	})
 }

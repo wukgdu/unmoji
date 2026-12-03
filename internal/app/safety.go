@@ -82,7 +82,12 @@ func (a *App) setEntryEncoding(idx int, id encoding.ID) {
 		return
 	}
 	if id == "" || id == encoding.Auto {
-		delete(a.entryEnc, idx)
+		e := a.entries[idx]
+		if e.NameUTF8 || e.UnicodeName != "" {
+			a.entryEnc[idx] = encoding.Global
+		} else {
+			delete(a.entryEnc, idx)
+		}
 	} else {
 		a.entryEnc[idx] = id
 	}

@@ -28,3 +28,19 @@ func TestEntryEncodingOverride(t *testing.T) {
 		t.Errorf("override = %q, want Big5", rows[1].Override)
 	}
 }
+
+func TestUnicodeNameOverride(t *testing.T) {
+	e := archive.Entry{RawName: []byte("项目/报告.txt"), Name: "项目/报告.txt", NameUTF8: true}
+	name, _, _ := decodeName(e, encoding.GB18030, "")
+	if name != "项目/报告.txt" {
+		t.Errorf("without override = %q", name)
+	}
+	name, _, _ = decodeName(e, encoding.GB18030, encoding.GBK)
+	if name == "项目/报告.txt" {
+		t.Error("override was ignored for a Unicode name")
+	}
+	name, _, _ = decodeName(e, encoding.GB18030, encoding.Global)
+	if name == "项目/报告.txt" {
+		t.Error("global selection was ignored for a Unicode name")
+	}
+}
