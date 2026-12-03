@@ -182,31 +182,18 @@ func TestViewTreeMode(t *testing.T) {
 	}
 }
 
-func TestViewConflictModal(t *testing.T) {
+func TestConflictHidesProgress(t *testing.T) {
 	a := newLoadedApp(t)
-	a.destPath = t.TempDir()
-	if err := os.MkdirAll(filepath.Join(a.destPath, "项目"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(a.destPath, "项目", "报告.txt"), []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	a.conflict = "ask"
+	a.showProgress = true
+	a.showConflict = true
+	a.conflictPath = "/tmp/项目/报告.txt"
 	tt := ui.NewTester(a.View, 1200, 820)
-	if err := tt.Click("开始解压"); err != nil {
-		t.Fatal(err)
-	}
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()
-	if err := tt.Click("开始解压"); err != nil {
-		t.Fatal(err)
+	if !tt.HasText("文件已存在") {
+		t.Fatalf("conflict prompt missing; texts: %v", tt.Texts())
 	}
-	tt.Advance(500 * time.Millisecond)
-	tt.Frame()
-	if !a.showConflict {
-		t.Fatalf("conflict modal did not open; texts: %v", tt.Texts())
-	}
-	if !tt.HasText("覆盖全部") {
-		t.Errorf("conflict choices missing")
+	if tt.HasText("正在解压") {
+		t.Fatal("progress modal is still shown over the conflict prompt")
 	}
 }

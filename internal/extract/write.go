@@ -44,6 +44,10 @@ type Report struct {
 // ErrUnsafePath is returned when a planned path would leave the destination.
 var ErrUnsafePath = errors.New("extract: unsafe path")
 
+// ErrConflictCanceled stops an extraction when the user cancels from the
+// per-file conflict prompt.
+var ErrConflictCanceled = errors.New("extract: canceled at a conflict")
+
 // Run writes the planned rows under dest. Errors are collected per item so
 // one bad file does not stop the rest.
 func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt Options, onProgress func(Progress)) Report {
@@ -121,7 +125,11 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 			continue
 		}
 
-		final, renamed, err := resolveExisting(full, opt.Conflict, r.Entry.IsDir)
+		final, renamed, err := resolveExisting(full, opt.Conflict, r.Entry.IsDir, opt.Resolve)
+		if errors.Is(err, ErrConflictCanceled) {
+			rep.Canceled = true
+			break
+		}
 		if err != nil {
 			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
 			continue
@@ -196,13 +204,29 @@ func targetPath(dest, rel string) (string, error) {
 }
 
 // resolveExisting applies the conflict policy. A nil path means skip.
-func resolveExisting(full string, policy ConflictPolicy, isDir bool) (string, bool, error) {
+func resolveExisting(full string, policy ConflictPolicy, isDir bool, resolve func(string) Decision) (string, bool, error) {
 	_, err := os.Lstat(full)
 	if os.IsNotExist(err) {
 		return full, false, nil
 	}
 	if err != nil {
 		return "", false, err
+	}
+	if policy == Ask {
+		if resolve == nil {
+			policy = Rename
+		} else {
+			switch resolve(full) {
+			case DecisionOverwrite:
+				return full, false, nil
+			case DecisionSkip:
+				return "", false, nil
+			case DecisionCancel:
+				return "", false, ErrConflictCanceled
+			default:
+				policy = Rename
+			}
+		}
 	}
 	switch policy {
 	case Skip:

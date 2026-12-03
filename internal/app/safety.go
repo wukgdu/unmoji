@@ -65,7 +65,7 @@ func (a *App) refreshDestConflicts() {
 		return
 	}
 	for i, r := range a.rows {
-		if r.Skip || i >= len(a.checked) || !a.checked[i] || r.DiskName == "" {
+		if r.Entry.IsDir || r.Skip || i >= len(a.checked) || !a.checked[i] || r.DiskName == "" {
 			continue
 		}
 		full := filepath.Join(a.destPath, filepath.FromSlash(r.DiskName))

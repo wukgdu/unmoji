@@ -42,7 +42,21 @@ type Options struct {
 	// EntryEncoding overrides Source for individual entries, keyed by their
 	// index in the archive.
 	EntryEncoding map[int]encoding.ID
+	// Resolve asks what to do about an existing target. It is used when
+	// Conflict is Ask. Run calls it from its goroutine, so it may block until
+	// the user answers.
+	Resolve func(path string) Decision
 }
+
+// Decision is an answer to an Ask conflict.
+type Decision int
+
+const (
+	DecisionOverwrite Decision = iota
+	DecisionSkip
+	DecisionRename
+	DecisionCancel
+)
 
 // Row is one planned entry.
 type Row struct {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"unmoji/internal/encoding"
+	"unmoji/internal/extract"
 )
 
 func TestSetEntryEncoding(t *testing.T) {
@@ -32,5 +33,22 @@ func TestStartExtractBlocksOnSafety(t *testing.T) {
 	}
 	if !strings.Contains(a.loadErr, "安全") {
 		t.Errorf("loadErr = %q", a.loadErr)
+	}
+}
+
+func TestAnswerConflictApplyAll(t *testing.T) {
+	a := New()
+	ch := make(chan extract.Decision, 1)
+	a.conflictCh = ch
+	a.showConflict = true
+	a.answerConflict(extract.DecisionSkip, true)
+	if d := <-ch; d != extract.DecisionSkip {
+		t.Errorf("decision = %v", d)
+	}
+	if !a.applyAll || a.applyAllPolicy != "skip" {
+		t.Errorf("applyAll = %v, policy = %q", a.applyAll, a.applyAllPolicy)
+	}
+	if a.showConflict {
+		t.Error("conflict modal still open")
 	}
 }

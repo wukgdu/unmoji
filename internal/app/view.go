@@ -51,6 +51,9 @@ func (a *App) View(c *ui.Context) {
 		a.footer(c)
 	})
 	a.modals(c)
+	if a.conflictCh != nil && !a.showConflict {
+		a.answerConflict(extract.DecisionCancel, false)
+	}
 }
 
 func (a *App) header(c *ui.Context) {
@@ -511,11 +514,7 @@ func (a *App) footer(c *ui.Context) {
 					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 			})
 			action.Button(c, "取消", action.ButtonProps{Variant: action.Default, Size: theme.Middle}).
-				OnClick(func() {
-					if a.cancel != nil {
-						a.cancel()
-					}
-				})
+				OnClick(a.cancelExtract)
 			return
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
@@ -607,9 +606,9 @@ func (a *App) modals(c *ui.Context) {
 					FontSize(11).TextColor(theme.TokensOf(c).TextTertiary)
 			})
 			if a.destConflicts > 0 {
-				feedback.Alert(c, fmt.Sprintf("目标目录已有 %d 个同名文件/目录", a.destConflicts), feedback.AlertProps{
+				feedback.Alert(c, fmt.Sprintf("目标目录已有 %d 个同名文件", a.destConflicts), feedback.AlertProps{
 					Type:        feedback.Warning,
-					Description: "解压时会按上面的冲突策略处理。",
+					Description: "解压时会按上面的冲突策略处理；目录会自动合并。",
 				})
 				ui.Box(c).Height(6)
 			}
@@ -648,36 +647,33 @@ func (a *App) modals(c *ui.Context) {
 	}
 
 	if a.showConflict {
+		tk := theme.TokensOf(c)
 		feedback.Modal(c, &a.showConflict, feedback.ModalProps{
-			Title: "目标目录已有同名文件", NoFooter: true, Width: 540,
+			Title: "文件已存在", NoFooter: true, Width: 560,
 		}, func() {
-			ui.Text(c, fmt.Sprintf("目标目录中已有 %d 个同名文件/目录。请选择处理方式：", a.destConflicts)).
-				FontSize(13).TextColor(theme.TokensOf(c).TextSecondary)
+			display.Text(c, "目标位置已有同名文件或目录：", display.TextProps{Type: display.TextSecondary})
+			ui.Text(c, a.conflictPath).FontSize(12).TextColor(tk.Text).
+				SingleLine().Tooltip(a.conflictPath).Margin(4, 0, 10, 0)
+			choice.Checkbox(c, &a.conflictApplyAll, "应用到所有冲突文件", choice.CheckboxProps{})
 			ui.Box(c).Height(10)
 			ui.Row(c).Gap(8).Wrap().Children(func() {
-				if action.Button(c, "覆盖全部", action.ButtonProps{Variant: action.Default}).Clicked() {
-					a.conflict = "overwrite"
-					a.showConflict = false
-					a.startExtract()
+				if action.Button(c, "覆盖", action.ButtonProps{Variant: action.Default}).Clicked() {
+					a.answerConflict(extract.DecisionOverwrite, a.conflictApplyAll)
 				}
-				if action.Button(c, "跳过全部", action.ButtonProps{Variant: action.Default}).Clicked() {
-					a.conflict = "skip"
-					a.showConflict = false
-					a.startExtract()
+				if action.Button(c, "跳过", action.ButtonProps{Variant: action.Default}).Clicked() {
+					a.answerConflict(extract.DecisionSkip, a.conflictApplyAll)
 				}
 				if action.Button(c, "重命名保留两者", action.ButtonProps{Variant: action.Primary}).Clicked() {
-					a.conflict = "rename"
-					a.showConflict = false
-					a.startExtract()
+					a.answerConflict(extract.DecisionRename, a.conflictApplyAll)
 				}
-				if action.Button(c, "取消", action.ButtonProps{Variant: action.Text}).Clicked() {
-					a.showConflict = false
+				if action.Button(c, "取消解压", action.ButtonProps{Variant: action.Text}).Clicked() {
+					a.cancelExtract()
 				}
 			})
 		})
 	}
 
-	if a.showProgress {
+	if a.showProgress && !a.showConflict {
 		feedback.Modal(c, &a.showProgress, feedback.ModalProps{
 			Title: "正在解压", NoFooter: true, Width: 560,
 		}, func() {
@@ -692,11 +688,7 @@ func (a *App) modals(c *ui.Context) {
 				TextColor(theme.TokensOf(c).TextTertiary).SingleLine().Margin(2, 0, 12, 0)
 			ui.Row(c).Justify(ui.End).Children(func() {
 				action.Button(c, "取消解压", action.ButtonProps{Variant: action.Default}).
-					OnClick(func() {
-						if a.cancel != nil {
-							a.cancel()
-						}
-					})
+					OnClick(a.cancelExtract)
 			})
 		})
 	}

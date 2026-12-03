@@ -66,10 +66,15 @@ type App struct {
 	destFree      uint64
 	destFreeErr   error
 
-	conflict      string
-	showConflict  bool
-	safetyWarning string
-	confirmRisks  bool
+	conflict         string
+	showConflict     bool
+	conflictPath     string
+	conflictCh       chan extract.Decision
+	conflictApplyAll bool
+	applyAll         bool
+	applyAllPolicy   string
+	safetyWarning    string
+	confirmRisks     bool
 
 	preserveTimes bool
 	preservePerms bool
@@ -84,6 +89,7 @@ type App struct {
 	extracting   bool
 	showProgress bool
 	progress     extract.Progress
+	ctx          context.Context
 	cancel       context.CancelFunc
 
 	report     *extract.Report
@@ -501,14 +507,6 @@ func (a *App) startExtract() {
 		return
 	}
 	policy := conflictPolicy(a.conflict)
-	if policy == extract.Ask {
-		if a.destConflicts > 0 {
-			a.showConflict = true
-			a.showExtract = true
-			return
-		}
-		policy = extract.Rename
-	}
 	if a.hasEncrypted() && a.password == "" {
 		a.loadErr = "这个压缩包已加密，请输入密码。"
 		a.showExtract = true
@@ -539,7 +537,12 @@ func (a *App) startExtract() {
 	}
 	a.loadErr = ""
 	ctx, cancel := context.WithCancel(context.Background())
+	a.ctx = ctx
 	a.cancel = cancel
+	a.applyAll = false
+	a.applyAllPolicy = ""
+	a.conflictCh = nil
+	a.conflictApplyAll = false
 	a.extracting = true
 	a.showExtract = false
 	a.showProgress = true
@@ -554,6 +557,7 @@ func (a *App) startExtract() {
 		PreserveTimes: a.preserveTimes,
 		PreservePerms: a.preservePerms,
 		Conflict:      policy,
+		Resolve:       a.resolveConflict,
 	}
 	run := func() {
 		rep := extract.Run(ctx, ar, rows, dest, opt, func(p extract.Progress) {
@@ -566,7 +570,12 @@ func (a *App) startExtract() {
 		a.update(func() {
 			a.extracting = false
 			a.showProgress = false
+			a.showConflict = false
+			a.conflictCh = nil
 			a.cancel = nil
+			a.ctx = nil
+			a.applyAll = false
+			a.applyAllPolicy = ""
 			a.report = &rep
 			a.showReport = true
 		})
