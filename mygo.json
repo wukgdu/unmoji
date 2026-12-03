@@ -2,7 +2,7 @@
   "name": "Unmoji",
   "slug": "unmoji",
   "identifier": "com.unmoji.app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "copyright": "© 2026 Unmoji",
   "out": "build",
   "fileAssociations": [
@@ -14,7 +14,7 @@
   ],
   "linux": {
     "webview": false,
-    "maintainer": "Unmoji <hello@unmoji.app>",
+    "maintainer": "wukgdu",
     "comment": "修复压缩包乱码文件名并安全解压",
     "categories": ["Utility", "Archiving"],
     "command": ["unmoji"]

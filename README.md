@@ -2,11 +2,13 @@
 
 把压缩包里因编码错误而乱码的文件名，先预览、再安全地解压成正确的名字，同时保留文件原有属性。
 
+![解乱 Unmoji 主界面：自动检测源编码并预览修复后的文件名](docs/screenshots/unmoji.png)
+
 - Go 1.27+
 - MyGo 原生 UI（无 WebView）
 - Lobe MyGo 组件库
 
-![解乱 Unmoji 主界面：自动检测源编码并预览修复后的文件名](docs/screenshots/unmoji.png)
+更新日志：[CHANGELOG.md](CHANGELOG.md)
 
 ## 运行
 
