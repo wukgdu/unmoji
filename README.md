@@ -1,0 +1,123 @@
+# 解乱 Unmoji
+
+把压缩包里因编码错误而乱码的文件名，先预览、再安全地解压成正确的名字，同时保留文件原有属性。
+
+- Go 1.27+
+- MyGo 原生 UI（无 WebView）
+- Lobe MyGo 组件库
+
+## 运行
+
+```bash
+go run .
+```
+
+也可以直接打开一个压缩包：
+
+```bash
+go run . /path/to/archive.zip
+```
+
+开发时建议使用 MyGo 的 CLI：
+
+```bash
+go tool mygo dev
+```
+
+打包：
+
+```bash
+go tool mygo build
+```
+
+产物写入 `build/`（每个平台一个目录）。`mygo.json` 描述应用名、标识符、版本、图标、文件关联和 Linux 打包信息；`resources/icon.png` 是应用图标。
+
+Linux 原生 UI 需要 GTK 3，`linux.webview` 已设为 `false`，因此打包出的 Debian/RPM 包不会依赖 WebKitGTK。Windows 无需 WebView2。
+
+安装 deb/rpm 或运行 `build/linux-amd64/install.sh` 后，系统启动器、任务栏和全局菜单才会稳定显示应用图标。
+
+## 当前支持
+
+| 能力 | 状态 |
+| --- | --- |
+| 拖放 / 文件选择 | ✅ |
+| 自动识别格式 | ✅ 按 magic bytes + 扩展名 |
+| 手动切换格式 | ✅ 下拉菜单 |
+| ZIP / ZIP64 | ✅ |
+| TAR | ✅ |
+| TAR.GZ / TGZ | ✅ |
+| GZ 单文件 | ✅ |
+| RAR（RAR4/RAR5、多卷） | ✅ 只读 |
+| 7Z | ✅ 只读 |
+| 加密 RAR / 7Z | ✅ 打开时或解压时输入密码 |
+| 加密 ZIP（ZipCrypto/AES） | ✅ 解压时输入密码 |
+| TAR.BZ2 / TAR.XZ / TAR.ZST | ⏳ 计划中 |
+| 自动检测源编码 | ✅ 置信度 + Top 5 候选 |
+| 源/目的编码手动选择 | ✅ |
+| 预览原始名 / 修复名 | ✅ |
+| 搜索、过滤、全选 | ✅ |
+| 仅解压选中条目 | ✅ |
+| 每次询问解压位置 | ✅ 默认压缩包所在文件夹 |
+| 保留修改时间 / 权限 | ✅ |
+| 符号链接 | ✅ 安全校验后重建 |
+| 硬链接 | ⏳ 暂跳过并提示 |
+| 路径穿越 / 非法字符防护 | ✅ |
+| 同名冲突 | ✅ 默认重命名保留两者 |
+| 进度、取消、错误汇总 | ✅ |
+
+## 目录
+
+```
+main.go                    应用启动、窗口、拖放、命令行参数
+internal/app/              状态、打开/检测/解压流程、Lobe UI
+internal/archive/          格式识别与读取适配（ZIP/TAR/GZ/RAR/7Z）
+internal/encoding/         编码注册、解码、自动检测
+internal/extract/          路径清洗、冲突计划、流式写入、元数据
+```
+
+## 测试
+
+```bash
+go test ./...
+mygo vet
+```
+
+测试只使用代码生成或 `testdata/` 下的 fixture，不读取用户文件。
+
+## 本地测试压缩包
+
+`testdata/` 已加入 `.gitignore`，不会提交。需要时重新生成：
+
+```bash
+go run scripts/gen-testdata.go
+```
+
+生成的 fixture：
+
+| 文件 | 内容 |
+| --- | --- |
+| `gbk.zip` | GBK 文件名，ZIP 未设 UTF-8 标志 |
+| `utf8.zip` | UTF-8 文件名 |
+| `big5.zip` | Big5 繁体中文文件名 |
+| `sjis.zip` | Shift_JIS 日文文件名 |
+| `mixed.zip` | 同一 ZIP 中 UTF-8 与 GBK 混合 |
+| `gbk.tar.gz` | GBK 文件名的 TAR.GZ |
+| `fixture.7z` | 7Z，Unicode 文件名 |
+| `encrypted.7z` | 加密 7Z，密码 `secret` |
+| `encrypted-aes.zip` | AES-256 加密 ZIP，密码 `secret` |
+| `encrypted-zipcrypto.zip` | ZipCrypto 加密 ZIP，密码 `secret` |
+
+生成 7Z 需要本机有 `7z` 命令；没有时会跳过这两个文件。
+
+## 已知限制
+
+- TAR.GZ 会先解压到临时文件再读取目录，超大归档会占用等量临时磁盘空间。
+- RAR4 的原始文件名字节由 `rardecode` 内部解码；如果库已按错误代码页解码，Unmoji 拿不到原始字节，无法再做一次编码修复。
+- 非 UTF-8 目的编码只在 Linux 上是真正的字节级写入；Windows/macOS 以 Unicode 保存文件名，主要影响旧版程序通过字节接口读取的结果。
+- 7Z 分卷、TAR.XZ/ZST 尚未支持。
+- ZipCrypto 没有密码校验值；错误密码通常会在解压前的验证阶段发现，超大加密文件可能要到实际解压时才报错。
+- 属性保留目前覆盖修改时间、Unix 权限、符号链接；所有者/组、ACL、xattr 尚未实现。
+
+## 隐私
+
+应用完全离线运行，不发送网络请求，不收集文件名、路径或压缩包内容。

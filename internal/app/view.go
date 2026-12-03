@@ -1,0 +1,569 @@
+package app
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/action"
+	"github.com/lobehub/lobe-mygo/pkg/choice"
+	"github.com/lobehub/lobe-mygo/pkg/display"
+	"github.com/lobehub/lobe-mygo/pkg/feedback"
+	"github.com/lobehub/lobe-mygo/pkg/field"
+	"github.com/lobehub/lobe-mygo/pkg/layout"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+	"github.com/lobehub/lobe-mygo/pkg/theme"
+
+	"unmoji/internal/archive"
+	"unmoji/internal/encoding"
+	"unmoji/internal/extract"
+)
+
+// View draws the window.
+func (a *App) View(c *ui.Context) {
+	theme.Apply(c)
+	tk := theme.TokensOf(c)
+
+	ui.Column(c).Fill().Background(tk.BgLayout).Children(func() {
+		a.header(c)
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(16, 20).Gap(12).Children(func() {
+			switch {
+			case a.showReport && a.report != nil:
+				a.reportView(c)
+			case a.ar == nil:
+				a.welcome(c)
+			default:
+				a.fileCard(c)
+				a.encodingCard(c)
+				a.toolbar(c)
+				a.tableCard(c)
+			}
+		})
+		if a.selDirty {
+			a.selDirty = false
+			a.rebuild()
+		}
+		a.footer(c)
+	})
+	a.modals(c)
+}
+
+func (a *App) header(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	ui.Row(c).Height(54).Padding(0, 20).Gap(10).AlignItems(ui.Center).
+		BorderWidth(0, 0, 1, 0).BorderColor(tk.Border).Children(func() {
+		if a.icon != nil {
+			ui.Image(c, a.icon).Size(26, 26).Radius(7).Clip().Shrink(0)
+		} else {
+			ui.Icon(c, lucide.FileArchive()).FontSize(20).TextColor(tk.Primary).Shrink(0)
+		}
+		ui.Text(c, "解乱").FontSize(18).FontWeight(600).TextColor(tk.Text)
+		ui.Text(c, "Unmoji").FontSize(13).TextColor(tk.TextTertiary)
+		ui.Box(c).Grow(1)
+		ui.Text(c, "把乱码文件名恢复成它本来的样子").FontSize(12).TextColor(tk.TextTertiary)
+	})
+}
+
+func (a *App) welcome(c *ui.Context) {
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Center().Gap(14).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(14).Children(func() {
+			a.dropZone(c, 150)
+			if a.loading {
+				ui.Row(c).Gap(8).Center().Children(func() {
+					feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+					display.Text(c, "正在读取压缩包目录…", display.TextProps{Type: display.TextSecondary})
+				})
+			}
+			if a.loadErr != "" {
+				feedback.Alert(c, "无法打开", feedback.AlertProps{
+					Type: feedback.Error, Description: a.loadErr, Selectable: true,
+				})
+			}
+			display.Empty(c, display.EmptyProps{
+				Icon:        lucide.Inbox(),
+				Title:       "把压缩包拖进来，开始修复",
+				Description: "支持 ZIP、TAR、TAR.GZ/TGZ、GZ、RAR、7Z；TAR.XZ、TAR.ZST 正在加入。",
+			})
+		})
+	})
+}
+
+func (a *App) dropZone(c *ui.Context, height float32) {
+	field.Upload(c, field.UploadProps{
+		Dragger:     true,
+		Title:       "拖入压缩包，或点击选择文件",
+		Description: "ZIP · TAR · TAR.GZ · TGZ · GZ · RAR · 7Z（更多格式正在加入）",
+		Accept:      ".zip,.zipx,.rar,.7z,.tar,.tar.gz,.tgz,.tar.xz,.txz,.tar.zst,.tzst,.gz,.bz2,.xz,.zst,.lz4,.br",
+		OnFiles: func(files []field.File) {
+			for _, f := range files {
+				if f.Path != "" && archive.IsArchiveExt(f.Path) {
+					a.Open(f.Path)
+					return
+				}
+			}
+			if len(files) > 0 && files[0].Path != "" {
+				a.Open(files[0].Path)
+			}
+		},
+	}, nil).Height(height).FillWidth()
+}
+
+func (a *App) fileCard(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.FileArchive()).FontSize(18).TextColor(tk.Primary).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, filepath.Base(a.archivePath)).FontSize(14).FontWeight(600).SingleLine()
+				ui.Text(c, a.archivePath).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			})
+			prevFormat := a.formatChoice
+			selectMenu(c, &a.formatChoice, formatOptions(), 128)
+			if a.formatChoice != prevFormat {
+				a.setFormat(a.formatChoice)
+			}
+			display.Tag(c, fmt.Sprintf("%d 个条目", len(a.entries)), display.TagProps{
+				Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
+			})
+			if a.hasEncrypted() {
+				display.Tag(c, "加密", display.TagProps{
+					Variant: display.TagBorderless, Color: display.TagWarning, Size: theme.Small,
+				})
+			}
+			action.Button(c, "更换", action.ButtonProps{Variant: action.Text, Size: theme.Small}).OnClick(a.PickArchive)
+		})
+		if a.loadErr != "" {
+			ui.Box(c).Margin(8, 0, 0, 0).Children(func() {
+				feedback.Alert(c, "提示", feedback.AlertProps{Type: feedback.Error, Description: a.loadErr})
+			})
+		}
+	})
+}
+
+func (a *App) encodingCard(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Gap(10).Children(func() {
+		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					display.Text(c, "源编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+					action.Button(c, "候选编码", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+						OnClick(func() { a.showCandidates = true })
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					prev := a.sourceChoice
+					selectMenu(c, &a.sourceChoice, a.sourceOptions(), 280)
+					if a.sourceChoice != prev {
+						a.setSourceChoice(a.sourceChoice)
+					}
+					a.detectionTag(c)
+				})
+				if a.detection.Reason != "" && !a.detection.ASCIIOnly {
+					ui.Text(c, a.detection.Reason).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				}
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					display.Text(c, "目的编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+					if a.destEnc != string(encoding.UTF8) {
+						display.Tag(c, "兼容旧工具", display.TagProps{
+							Variant: display.TagBorderless, Color: display.TagWarning, Size: theme.Small,
+						})
+					}
+				})
+				prev := a.destEnc
+				selectMenu(c, &a.destEnc, destOptions(), 280)
+				if a.destEnc != prev {
+					a.setDestination(a.destEnc)
+				}
+				ui.Text(c, "现代系统以 Unicode 保存文件名；非 UTF-8 主要用于兼容旧工具。").
+					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			})
+		})
+		if !a.detection.ASCIIOnly && a.detection.Confidence < 0.6 {
+			feedback.Alert(c, "自动检测不确定", feedback.AlertProps{
+				Type:        feedback.Warning,
+				Description: "候选编码的得分很接近。请点“候选编码”，看哪个样例最像正常文件名。",
+			})
+		}
+	})
+}
+
+func (a *App) detectionTag(c *ui.Context) {
+	if a.sourceChoice != string(encoding.Auto) {
+		display.Tag(c, "手动选择", display.TagProps{
+			Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
+		})
+		return
+	}
+	if a.detection.ASCIIOnly {
+		display.Tag(c, "ASCII · 无需转换", display.TagProps{
+			Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
+		})
+		return
+	}
+	conf := int(a.detection.Confidence*100 + 0.5)
+	color := display.TagGreen
+	if a.detection.Confidence < 0.6 {
+		color = display.TagWarning
+	}
+	display.Tag(c, fmt.Sprintf("置信度 %d%%", conf), display.TagProps{
+		Variant: display.TagBorderless, Color: color, Size: theme.Small,
+	})
+}
+
+func formatOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: string(archive.Unknown), Label: "自动识别"},
+		{Value: string(archive.ZIP), Label: "ZIP"},
+		{Value: string(archive.TAR), Label: "TAR"},
+		{Value: string(archive.TARGZ), Label: "TAR.GZ / TGZ"},
+		{Value: string(archive.GZ), Label: "GZ（单文件）"},
+		{Value: string(archive.RAR), Label: "RAR"},
+		{Value: string(archive.SevenZ), Label: "7Z"},
+	}
+}
+
+func (a *App) sourceOptions() []field.SelectOption {
+	detected := ""
+	if a.detection.Best != "" {
+		if a.detection.ASCIIOnly {
+			detected = "ASCII"
+		} else {
+			detected = encoding.Label(a.detection.Best)
+		}
+	}
+	var opts []field.SelectOption
+	for _, c := range encoding.Codecs() {
+		if c.ID == encoding.Raw {
+			continue
+		}
+		label := c.Label
+		switch {
+		case c.ID == encoding.Auto:
+			if detected != "" {
+				label = "自动检测 · " + detected
+			}
+		case c.Group != "":
+			label = c.Group + " · " + c.Label
+		}
+		opts = append(opts, field.SelectOption{Value: string(c.ID), Label: label})
+	}
+	return opts
+}
+
+func destOptions() []field.SelectOption {
+	var opts []field.SelectOption
+	for _, c := range encoding.Codecs() {
+		if c.ID == encoding.Auto {
+			continue
+		}
+		label := c.Label
+		if c.Group != "" && c.ID != encoding.Raw {
+			label = c.Group + " · " + c.Label
+		}
+		opts = append(opts, field.SelectOption{Value: string(c.ID), Label: label})
+	}
+	return opts
+}
+
+func (a *App) toolbar(c *ui.Context) {
+	a.viewRows = a.filteredRows()
+	if a.selected >= len(a.viewRows) {
+		a.selected = -1
+	}
+	tk := theme.TokensOf(c)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
+			field.SearchBar(c, &a.query, field.SearchBarProps{
+				Placeholder: "搜索文件名…", Size: theme.Middle,
+			})
+		})
+		for i, label := range []string{"全部", "有变化", "有警告", "已选", "将跳过"} {
+			variant := action.Text
+			if a.filter == i {
+				variant = action.Primary
+			}
+			if action.Button(c, label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
+				a.filter = i
+				a.selected = -1
+			}
+		}
+		ui.Box(c).Grow(1)
+		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(func() { a.setAll(true) })
+		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(func() { a.setAll(false) })
+		ui.Text(c, fmt.Sprintf("已选 %d/%d · %s", a.stats.Selected, len(a.rows), humanBytes(a.stats.Bytes))).
+			FontSize(12).TextColor(tk.TextTertiary)
+	})
+}
+
+func (a *App) tableCard(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Grow(1).Basis(0).MinHeight(0).
+		Clip().Children(func() {
+		cols := []ui.TableColumn{
+			{Title: "", ID: "check", Width: 36, Fixed: true},
+			{Title: "状态", ID: "status", Width: 62, Fixed: true},
+			{Title: "原始名（按字节直读）", ID: "raw"},
+			{Title: "解压后文件名", ID: "fixed"},
+			{Title: "大小", ID: "size", Width: 88, Align: ui.End},
+			{Title: "修改时间", ID: "time", Width: 142},
+		}
+		a.table.Selected = &a.selected
+		ui.Table(c, &a.table, cols, len(a.viewRows), func(row, col int) {
+			idx := a.viewRows[row]
+			r := a.rows[idx]
+			switch col {
+			case 0:
+				el := choice.Checkbox(c.Key(idx), &a.checked[idx], "", choice.CheckboxProps{Size: 16})
+				if el.Changed() {
+					a.selDirty = true
+				}
+			case 1:
+				label, color := "正常", tk.TextTertiary
+				switch {
+				case r.Skip:
+					label, color = "跳过", tk.TextTertiary
+				case len(r.Warnings) > 0:
+					label, color = "注意", tk.Warning
+				case r.Changed:
+					label, color = "修复", tk.Primary
+				}
+				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
+			case 2:
+				name := r.Naive
+				if name == "" {
+					name = "—"
+				}
+				ui.Text(c, name).FontSize(12).TextColor(tk.TextTertiary).SingleLine().
+					Tooltip(name)
+			case 3:
+				name := r.Output
+				if r.Entry.IsDir {
+					name += "/"
+				}
+				if name == "" {
+					name = "（将跳过）"
+				}
+				if len(r.Warnings) > 0 {
+					name = "⚠ " + name
+				}
+				t := ui.Text(c, name).FontSize(12).SingleLine()
+				if r.Changed {
+					t.TextColor(tk.Primary)
+				}
+				if len(r.Warnings) > 0 {
+					t.Tooltip(strings.Join(r.Warnings, "\n"))
+				}
+			case 4:
+				ui.Text(c, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).TextAlign(ui.End).SingleLine()
+			case 5:
+				ts := "—"
+				if !r.Entry.ModTime.IsZero() {
+					ts = r.Entry.ModTime.Format("2006-01-02 15:04")
+				}
+				ui.Text(c, ts).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			}
+		}).Grow(1).Basis(0).MinHeight(0)
+	})
+}
+
+func sizeLabel(r extract.Row) string {
+	if r.Entry.IsDir {
+		return "—"
+	}
+	return humanBytes(r.Entry.Size)
+}
+
+func (a *App) footer(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	ui.Row(c).Height(62).Padding(0, 20).Gap(12).AlignItems(ui.Center).
+		BorderWidth(1, 0, 0, 0).BorderColor(tk.Border).Background(tk.BgContainer).Children(func() {
+		if a.extracting {
+			ui.Column(c).Grow(1).Gap(4).Children(func() {
+				feedback.Progress(c, percent(a.progress), feedback.ProgressProps{
+					ShowInfo: true, Status: feedback.ProgressActive, Label: a.progress.Current,
+				}).FillWidth()
+				ui.Text(c, fmt.Sprintf("%d/%d 个文件 · %s / %s",
+					a.progress.FilesDone, a.progress.FilesTotal,
+					humanBytes(a.progress.Done), humanBytes(a.progress.Total))).
+					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			})
+			action.Button(c, "取消", action.ButtonProps{Variant: action.Default, Size: theme.Middle}).
+				OnClick(func() {
+					if a.cancel != nil {
+						a.cancel()
+					}
+				})
+			return
+		}
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, "解压位置每次询问").FontSize(12).TextColor(tk.TextSecondary)
+			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 警告 %d",
+				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Warnings)).
+				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+		})
+		action.Button(c, "开始解压", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
+			Disabled(a.showReport || a.ar == nil || a.stats.Selected == 0).OnClick(a.beginExtract)
+	})
+}
+
+func (a *App) modals(c *ui.Context) {
+	if a.showCandidates {
+		feedback.Modal(c, &a.showCandidates, feedback.ModalProps{
+			Title: "选择正确的编码", OkText: "关闭", CancelText: "取消", Width: 620,
+		}, func() {
+			ui.Text(c, "看哪个候选最像正常的文件名，点一下即可应用。").
+				FontSize(12).TextColor(theme.TokensOf(c).TextTertiary).Margin(0, 0, 8, 0)
+			if a.detection.ASCIIOnly {
+				display.Text(c, "文件名只包含 ASCII 字符（英文字母、数字和常见符号），不涉及多字节编码，不需要转换。", display.TextProps{
+					Type: display.TextSecondary, FontSize: 12,
+				})
+				ui.Box(c).Height(6)
+			}
+			for _, cand := range a.detection.Candidates {
+				cand := cand
+				row := layout.Block(c, layout.BlockProps{Clickable: true, Variant: layout.BlockBorderless}).
+					Padding(8, 10).Gap(4)
+				row.Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, cand.Label).FontSize(13).FontWeight(500).TextColor(theme.TokensOf(c).Text)
+						ui.Box(c).Grow(1)
+						display.Tag(c, fmt.Sprintf("%d%%", int(cand.Score*100+0.5)), display.TagProps{
+							Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
+						})
+					})
+					ui.Text(c, strings.Join(cand.Sample, "   ·   ")).
+						FontSize(12).TextColor(theme.TokensOf(c).TextTertiary).SingleLine()
+				})
+				if row.Clicked() {
+					a.setSourceChoice(string(cand.ID))
+					a.showCandidates = false
+				}
+			}
+		})
+	}
+
+	if a.showPassword {
+		ok := feedback.Modal(c, &a.showPassword, feedback.ModalProps{
+			Title: "需要密码", OkText: "打开", CancelText: "取消", Width: 420,
+		}, func() {
+			display.Text(c, "这个压缩包已加密，请输入密码。", display.TextProps{Type: display.TextSecondary})
+			ui.Box(c).Height(8)
+			ui.TextInput(c, &a.password).Password().Placeholder("密码").FillWidth()
+			if a.loadErr != "" {
+				ui.Text(c, a.loadErr).FontSize(12).TextColor(theme.TokensOf(c).Error).Margin(6, 0, 0, 0)
+			}
+		})
+		if ok {
+			a.RetryPassword()
+		}
+	}
+
+	if a.showExtract {
+		ok := feedback.Modal(c, &a.showExtract, feedback.ModalProps{
+			Title: "确认解压位置", OkText: "开始解压", CancelText: "取消", Width: 560,
+		}, func() {
+			ui.Text(c, fmt.Sprintf("将解压 %d 个条目（%s）。每次解压都会先确认位置。",
+				a.stats.Selected, humanBytes(a.stats.Bytes))).
+				FontSize(13).TextColor(theme.TokensOf(c).TextSecondary)
+			ui.Box(c).Height(8)
+			ui.TextInput(c, &a.destPath).Placeholder("解压位置").FillWidth()
+			ui.Row(c).Gap(8).Margin(8, 0, 0, 0).Children(func() {
+				action.Button(c, "选择文件夹…", action.ButtonProps{Size: theme.Small}).
+					OnClick(a.pickDest)
+				ui.Text(c, "默认是压缩包所在文件夹。").
+					FontSize(11).TextColor(theme.TokensOf(c).TextTertiary)
+			})
+			if a.format == archive.RAR || a.format == archive.SevenZ || a.hasEncrypted() {
+				ui.TextInput(c, &a.password).Password().Placeholder("密码（如果压缩包加密）").FillWidth()
+				ui.Box(c).Height(6)
+			}
+			if a.loadErr != "" {
+				feedback.Alert(c, "提示", feedback.AlertProps{Type: feedback.Warning, Description: a.loadErr})
+				ui.Box(c).Height(6)
+			}
+			choice.Checkbox(c, &a.preserveTimes, "保留修改时间", choice.CheckboxProps{})
+			choice.Checkbox(c, &a.preservePerms, "保留文件权限", choice.CheckboxProps{})
+			choice.Checkbox(c, &a.skipJunk, "跳过 __MACOSX、.DS_Store 等系统文件", choice.CheckboxProps{})
+			ui.Text(c, "同名文件会自动重命名保留两者，不会覆盖。").
+				FontSize(11).TextColor(theme.TokensOf(c).TextTertiary).Margin(6, 0, 0, 0)
+		})
+		if ok {
+			a.showExtract = false
+			a.startExtract()
+		}
+	}
+
+	if a.showProgress {
+		feedback.Modal(c, &a.showProgress, feedback.ModalProps{
+			Title: "正在解压", NoFooter: true, Width: 560,
+		}, func() {
+			feedback.Progress(c, percent(a.progress), feedback.ProgressProps{
+				ShowInfo: true, Status: feedback.ProgressActive, Size: theme.Middle,
+			}).FillWidth()
+			ui.Text(c, fmt.Sprintf("%d/%d 个文件 · %s / %s",
+				a.progress.FilesDone, a.progress.FilesTotal,
+				humanBytes(a.progress.Done), humanBytes(a.progress.Total))).
+				FontSize(12).TextColor(theme.TokensOf(c).TextSecondary).Margin(8, 0, 0, 0)
+			ui.Text(c, a.progress.Current).FontSize(11).
+				TextColor(theme.TokensOf(c).TextTertiary).SingleLine().Margin(2, 0, 12, 0)
+			ui.Row(c).Justify(ui.End).Children(func() {
+				action.Button(c, "取消解压", action.ButtonProps{Variant: action.Default}).
+					OnClick(func() {
+						if a.cancel != nil {
+							a.cancel()
+						}
+					})
+			})
+		})
+	}
+}
+
+func (a *App) reportView(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	rep := a.report
+	status := feedback.ResultSuccess
+	title := "解压完成"
+	sub := fmt.Sprintf("%d 个文件 · %d 个目录 · %s · 用时 %s",
+		rep.Files, rep.Dirs, humanBytes(rep.Written), rep.Elapsed.Round(1e6))
+	if rep.Canceled {
+		status, title = feedback.ResultWarning, "已取消"
+	} else if len(rep.Errors) > 0 {
+		status, title = feedback.ResultWarning, "部分完成"
+	}
+	ui.Column(c).Grow(1).Basis(0).Center().Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(6).Children(func() {
+			feedback.Result(c, feedback.ResultProps{
+				Status: status, Title: title, SubTitle: sub,
+				Extra: func() {
+					action.Button(c, "打开文件夹", action.ButtonProps{Variant: action.Primary}).
+						OnClick(a.Reveal)
+					action.Button(c, "复制报告", action.ButtonProps{}).OnClick(a.copyReport)
+					action.Button(c, "返回", action.ButtonProps{Variant: action.Text}).
+						OnClick(func() { a.showReport = false })
+				},
+			})
+			if len(rep.Errors) > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个条目失败", len(rep.Errors))).
+					FontSize(12).TextColor(tk.Warning).Margin(14, 0, 4, 0)
+				ui.Scroll(c).MaxHeight(180).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
+						for _, e := range rep.Errors {
+							ui.Text(c, e.Path+" — "+e.Err.Error()).
+								FontSize(12).TextColor(tk.TextSecondary).SingleLine().
+								Tooltip(e.Err.Error())
+						}
+					})
+				})
+			}
+			if rep.Skipped > 0 || rep.Renamed > 0 {
+				ui.Text(c, fmt.Sprintf("跳过 %d 个 · 重命名保留 %d 个", rep.Skipped, rep.Renamed)).
+					FontSize(12).TextColor(tk.TextTertiary).Margin(10, 0, 0, 0)
+			}
+		})
+	})
+}

@@ -1,0 +1,616 @@
+// Package app holds Unmoji's state and turns it into the native Lobe UI.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"unmoji/internal/archive"
+	"unmoji/internal/encoding"
+	"unmoji/internal/extract"
+)
+
+// App is the single window's state. The view reads it on the main thread;
+// background work publishes changes with Window.Update.
+type App struct {
+	win     *mygo.Window
+	iconPNG []byte
+	icon    ui.ImageSource
+
+	openSeq     int
+	pendingOpen string
+	loading     bool
+	loadErr     string
+
+	archivePath  string
+	format       archive.Format
+	formatChoice string
+	ar           archive.Archive
+	entries      []archive.Entry
+	detection    encoding.Result
+
+	sourceChoice string
+	sourceEnc    encoding.ID
+	destEnc      string
+
+	rows     []extract.Row
+	stats    extract.Stats
+	checked  []bool
+	selDirty bool
+	table    ui.ListState
+	selected int
+	query    string
+	filter   int // 0 all, 1 changed, 2 warnings, 3 selected, 4 skipped
+	viewRows []int
+
+	showCandidates bool
+	showExtract    bool
+	showPassword   bool
+	password       string
+	pendingPath    string
+	pendingFormat  archive.Format
+
+	destPath      string
+	preserveTimes bool
+	preservePerms bool
+	skipJunk      bool
+
+	extracting   bool
+	showProgress bool
+	progress     extract.Progress
+	cancel       context.CancelFunc
+
+	report     *extract.Report
+	showReport bool
+}
+
+// New makes an empty app.
+func New() *App {
+	return &App{
+		sourceChoice:  string(encoding.Auto),
+		sourceEnc:     encoding.UTF8,
+		destEnc:       string(encoding.UTF8),
+		preserveTimes: true,
+		preservePerms: true,
+		skipJunk:      true,
+		selected:      -1,
+	}
+}
+
+// SetWindow gives the app the window it draws into.
+// SetIconPNG provides the application icon for the window, the taskbar and
+// the app menu. It decodes the PNG once and keeps the bytes for the window.
+func (a *App) SetIconPNG(png []byte) {
+	a.iconPNG = append([]byte(nil), png...)
+	src, err := ui.DecodeImage(a.iconPNG)
+	if err != nil {
+		return
+	}
+	a.icon = src
+	if a.win != nil {
+		_ = a.win.SetIcon(a.iconPNG)
+	}
+}
+
+func (a *App) SetWindow(w *mygo.Window) {
+	a.win = w
+	if len(a.iconPNG) > 0 {
+		_ = w.SetIcon(a.iconPNG)
+		// Re-apply once the native window exists, for platforms that create
+		// it lazily.
+		w.OnReadyToShow(func() { _ = w.SetIcon(a.iconPNG) })
+	}
+	if a.pendingOpen != "" {
+		path := a.pendingOpen
+		a.pendingOpen = ""
+		a.Open(path)
+	}
+}
+
+// Window returns the app's window, or nil before it is created.
+func (a *App) Window() *mygo.Window { return a.win }
+
+// update runs f on the UI thread. Tests run without a window, where f runs
+// directly.
+func (a *App) update(f func()) {
+	if a.win == nil {
+		f()
+		return
+	}
+	a.win.Update(f)
+}
+
+// Open starts reading path in the background with no password.
+func (a *App) Open(path string) { a.open(path, "") }
+
+func (a *App) open(path, password string) {
+	if a.win == nil {
+		a.pendingOpen = path
+		return
+	}
+	if a.extracting {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		a.loadErr = err.Error()
+		return
+	}
+	if info.IsDir() {
+		a.loadErr = "这是一个文件夹，请选择压缩包文件。"
+		return
+	}
+
+	a.openSeq++
+	seq := a.openSeq
+	a.loading = true
+	a.loadErr = ""
+
+	go func() {
+		format := archive.Detect(path)
+		ar, err := archive.Open(path, format, archive.OpenOptions{Password: password})
+		if err != nil {
+			a.update(func() {
+				if seq != a.openSeq {
+					return
+				}
+				a.loading = false
+				switch {
+				case errors.Is(err, archive.ErrPasswordRequired):
+					a.pendingPath = path
+					a.pendingFormat = format
+					a.password = password
+					a.showPassword = true
+					a.loadErr = ""
+				case errors.Is(err, archive.ErrBadPassword):
+					a.loadErr = "密码不正确，请重试。"
+					a.showPassword = true
+					a.pendingPath = path
+					a.pendingFormat = format
+				default:
+					a.loadErr = friendlyOpenError(err, format)
+				}
+			})
+			return
+		}
+		entries := ar.Entries()
+		det := detectEntries(entries)
+		a.update(func() {
+			if seq != a.openSeq {
+				_ = ar.Close()
+				return
+			}
+			if a.ar != nil {
+				_ = a.ar.Close()
+			}
+			a.ar = ar
+			a.archivePath = path
+			a.password = password
+			a.entries = entries
+			a.format = format
+			a.formatChoice = string(format)
+			a.detection = det
+			a.sourceChoice = string(encoding.Auto)
+			a.sourceEnc = det.Best
+			if det.ASCIIOnly {
+				a.sourceEnc = encoding.UTF8
+			}
+			a.destEnc = string(encoding.UTF8)
+			a.checked = make([]bool, len(entries))
+			for i := range a.checked {
+				a.checked[i] = true
+			}
+			a.rows = nil
+			a.report = nil
+			a.showReport = false
+			a.selected = -1
+			a.destPath = filepath.Dir(path)
+			a.loading = false
+			a.rebuild()
+		})
+	}()
+}
+
+func friendlyOpenError(err error, format archive.Format) string {
+	if err == archive.ErrUnsupported {
+		name := string(format)
+		if name == "" {
+			name = "未知"
+		}
+		return fmt.Sprintf("暂不支持 %s 格式。目前支持 ZIP、TAR、TAR.GZ/TGZ、GZ、RAR、7Z；TAR.XZ、TAR.ZST 正在加入。", strings.ToUpper(name))
+	}
+	return "无法读取这个压缩包：" + err.Error()
+}
+
+func (a *App) rebuild() {
+	src := a.sourceEnc
+	if src == "" || src == encoding.Auto {
+		src = a.detection.Best
+	}
+	if src == "" {
+		src = encoding.UTF8
+	}
+	rows, stats := extract.Build(a.entries, extract.Options{
+		Source:        src,
+		Dest:          encoding.ID(a.destEnc),
+		Conflict:      extract.Rename,
+		PreserveTimes: a.preserveTimes,
+		PreservePerms: a.preservePerms,
+		SkipJunk:      a.skipJunk,
+		Selected:      a.checked,
+	})
+	a.rows = rows
+	a.stats = stats
+}
+
+func (a *App) setSourceChoice(id string) {
+	a.sourceChoice = id
+	if id == string(encoding.Auto) {
+		a.sourceEnc = a.detection.Best
+		if a.detection.ASCIIOnly {
+			a.sourceEnc = encoding.UTF8
+		}
+	} else {
+		a.sourceEnc = encoding.ID(id)
+	}
+	a.rebuild()
+}
+
+func (a *App) setFormat(id string) {
+	if a.ar == nil || a.extracting {
+		return
+	}
+	f := archive.Format(id)
+	if f == archive.Unknown {
+		f = archive.Detect(a.archivePath)
+	}
+	if f == a.format {
+		a.formatChoice = string(a.format)
+		return
+	}
+	ar, err := archive.Open(a.archivePath, f, archive.OpenOptions{Password: a.password})
+	if err != nil {
+		a.formatChoice = string(a.format)
+		a.loadErr = friendlyOpenError(err, f)
+		return
+	}
+	old := a.ar
+	a.ar = ar
+	a.format = f
+	a.formatChoice = string(f)
+	_ = old.Close()
+	a.entries = ar.Entries()
+	a.checked = make([]bool, len(a.entries))
+	for i := range a.checked {
+		a.checked[i] = true
+	}
+	a.selected = -1
+	a.loadErr = ""
+	a.detectAndRebuild()
+}
+
+func (a *App) detectAndRebuild() {
+	det := detectEntries(a.entries)
+	a.detection = det
+	a.sourceChoice = string(encoding.Auto)
+	a.sourceEnc = det.Best
+	if det.ASCIIOnly {
+		a.sourceEnc = encoding.UTF8
+	}
+	a.rebuild()
+}
+
+// detectEntries guesses the encoding for legacy names, while accounting for
+// entries the format already marked as UTF-8. A PAX TAR can mix a Unicode
+// entry with ASCII ones; looking only at the latter would wrongly report that
+// the whole archive is ASCII.
+func detectEntries(entries []archive.Entry) encoding.Result {
+	var raws [][]byte
+	hasUTF8 := false
+	hasNonASCII := false
+	for _, e := range entries {
+		if e.NameUTF8 || e.UnicodeName != "" {
+			hasUTF8 = true
+			if !isASCII(e.RawName) {
+				hasNonASCII = true
+			}
+			continue
+		}
+		raws = append(raws, e.RawName)
+		if !isASCII(e.RawName) {
+			hasNonASCII = true
+		}
+	}
+	if len(raws) == 0 {
+		if hasNonASCII {
+			return encoding.Result{
+				Best: encoding.UTF8, Confidence: 1,
+				Reason:     "文件名已是 UTF-8，无需转换",
+				Candidates: []encoding.Candidate{{ID: encoding.UTF8, Label: encoding.Label(encoding.UTF8), Score: 1}},
+			}
+		}
+		return encoding.Result{
+			Best: encoding.UTF8, Confidence: 1, ASCIIOnly: true,
+			Reason:     "文件名只包含 ASCII 字符，不存在多字节编码问题",
+			Candidates: []encoding.Candidate{{ID: encoding.UTF8, Label: "ASCII", Score: 1}},
+		}
+	}
+	det := encoding.Detect(raws)
+	if hasUTF8 && !det.ASCIIOnly {
+		det.Reason = "部分条目已是 UTF-8；其余按 " + encoding.Label(det.Best) + " 解码"
+	}
+	if det.ASCIIOnly && hasUTF8 && hasNonASCII {
+		det.ASCIIOnly = false
+		det.Best = encoding.UTF8
+		det.Confidence = 1
+		det.Reason = "部分条目已是 UTF-8；其余文件名是 ASCII"
+		det.Candidates = []encoding.Candidate{{ID: encoding.UTF8, Label: encoding.Label(encoding.UTF8), Score: 1}}
+	}
+	return det
+}
+
+func isASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) setDestination(id string) {
+	a.destEnc = id
+	a.rebuild()
+}
+
+func (a *App) hasEncrypted() bool {
+	for _, e := range a.entries {
+		if e.Encrypted {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setAll(selected bool) {
+	for i := range a.checked {
+		a.checked[i] = selected
+	}
+	a.rebuild()
+}
+
+func (a *App) filteredRows() []int {
+	q := strings.ToLower(strings.TrimSpace(a.query))
+	out := make([]int, 0, len(a.rows))
+	for i, r := range a.rows {
+		if q != "" {
+			if !strings.Contains(strings.ToLower(r.Name), q) &&
+				!strings.Contains(strings.ToLower(r.Naive), q) &&
+				!strings.Contains(strings.ToLower(r.Output), q) {
+				continue
+			}
+		}
+		switch a.filter {
+		case 1:
+			if !r.Changed || r.Skip {
+				continue
+			}
+		case 2:
+			if len(r.Warnings) == 0 && !r.Skip {
+				continue
+			}
+		case 3:
+			if i >= len(a.checked) || !a.checked[i] {
+				continue
+			}
+		case 4:
+			if !r.Skip {
+				continue
+			}
+		}
+		out = append(out, i)
+	}
+	return out
+}
+
+func (a *App) beginExtract() {
+	if a.ar == nil || a.extracting {
+		return
+	}
+	if a.stats.Selected == 0 {
+		a.loadErr = "没有选中要解压的文件。"
+		return
+	}
+	if a.destPath == "" {
+		a.destPath = filepath.Dir(a.archivePath)
+	}
+	a.showExtract = true
+}
+
+func (a *App) startExtract() {
+	if a.ar == nil || a.extracting {
+		return
+	}
+	if a.hasEncrypted() && a.password == "" {
+		a.loadErr = "这个压缩包已加密，请输入密码。"
+		a.showExtract = true
+		return
+	}
+	if a.password != "" && (a.format == archive.ZIP || a.format == archive.RAR || a.format == archive.SevenZ) {
+		ar, err := archive.Open(a.archivePath, a.format, archive.OpenOptions{Password: a.password})
+		if err != nil {
+			a.loadErr = friendlyOpenError(err, a.format)
+			a.showExtract = true
+			return
+		}
+		if v, ok := ar.(archive.PasswordVerifier); ok {
+			if err := v.VerifyPassword(); err != nil {
+				_ = ar.Close()
+				if errors.Is(err, archive.ErrBadPassword) {
+					a.loadErr = "密码不正确，请重试。"
+				} else {
+					a.loadErr = err.Error()
+				}
+				a.showExtract = true
+				return
+			}
+		}
+		old := a.ar
+		a.ar = ar
+		_ = old.Close()
+	}
+	a.loadErr = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	a.extracting = true
+	a.showExtract = false
+	a.showProgress = true
+	a.progress = extract.Progress{
+		Total:      a.stats.Bytes,
+		FilesTotal: a.stats.Files,
+	}
+	rows := a.rows
+	ar := a.ar
+	dest := a.destPath
+	opt := extract.Options{
+		PreserveTimes: a.preserveTimes,
+		PreservePerms: a.preservePerms,
+		Conflict:      extract.Rename,
+	}
+	run := func() {
+		rep := extract.Run(ctx, ar, rows, dest, opt, func(p extract.Progress) {
+			a.update(func() {
+				if a.extracting {
+					a.progress = p
+				}
+			})
+		})
+		a.update(func() {
+			a.extracting = false
+			a.showProgress = false
+			a.cancel = nil
+			a.report = &rep
+			a.showReport = true
+		})
+	}
+	if a.win == nil {
+		run()
+		return
+	}
+	go run()
+}
+
+func (a *App) pickDest() {
+	if a.win == nil {
+		return
+	}
+	start := a.destPath
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      a.win,
+			Title:       "选择解压位置",
+			DefaultPath: start,
+			Directory:   true,
+			ButtonLabel: "选择",
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		a.update(func() { a.destPath = paths[0] })
+	}()
+}
+
+func (a *App) copyReport() {
+	rep := a.report
+	if rep == nil {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "解乱 Unmoji 解压报告\n")
+	fmt.Fprintf(&b, "压缩包：%s\n", a.archivePath)
+	fmt.Fprintf(&b, "目标目录：%s\n", a.destPath)
+	fmt.Fprintf(&b, "文件：%d  目录：%d  跳过：%d  重命名：%d\n", rep.Files, rep.Dirs, rep.Skipped, rep.Renamed)
+	fmt.Fprintf(&b, "写入：%s  用时：%s\n", humanBytes(rep.Written), rep.Elapsed.Round(time.Millisecond))
+	if rep.Canceled {
+		fmt.Fprintf(&b, "状态：已取消\n")
+	}
+	for _, e := range rep.Errors {
+		fmt.Fprintf(&b, "失败：%s  %v\n", e.Path, e.Err)
+	}
+	mygo.Clipboard.WriteText(b.String())
+}
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for v := n / unit; v >= unit; v /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+func percent(p extract.Progress) float32 {
+	if p.Total <= 0 {
+		if p.FilesTotal > 0 {
+			return 100 * float32(p.FilesDone) / float32(p.FilesTotal)
+		}
+		return 0
+	}
+	return 100 * float32(p.Done) / float32(p.Total)
+}
+
+// RetryPassword opens the pending archive with the password the user typed.
+func (a *App) RetryPassword() {
+	path := a.pendingPath
+	if path == "" {
+		return
+	}
+	a.showPassword = false
+	a.open(path, a.password)
+}
+
+// PickArchive opens the system picker and loads the chosen archive.
+func (a *App) PickArchive() {
+	if a.win == nil || a.extracting {
+		return
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:  a.win,
+			Title:   "选择压缩包",
+			Filters: archiveFilters(),
+		})
+		if err == nil && len(paths) > 0 {
+			a.Open(paths[0])
+		}
+	}()
+}
+
+func archiveFilters() []mygo.FileFilter {
+	return []mygo.FileFilter{
+		{Name: "压缩包", Extensions: []string{
+			"zip", "zipx", "rar", "7z", "tar", "tgz", "gz", "bz2", "xz",
+			"zst", "lz4", "br", "jar", "apk", "docx", "xlsx", "pptx", "epub",
+		}},
+		{Name: "所有文件", Extensions: []string{"*"}},
+	}
+}
+
+// Reveal opens the extraction folder in the system file manager.
+func (a *App) Reveal() {
+	if a.destPath != "" {
+		_ = mygo.Shell.OpenPath(a.destPath)
+	}
+}

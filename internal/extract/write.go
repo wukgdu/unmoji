@@ -1,0 +1,321 @@
+package extract
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"unmoji/internal/archive"
+)
+
+// Progress is a snapshot for the progress bar.
+type Progress struct {
+	Done       int64
+	Total      int64
+	FilesDone  int
+	FilesTotal int
+	Current    string
+}
+
+// ItemError is one failed entry.
+type ItemError struct {
+	Path string
+	Err  error
+}
+
+// Report is the outcome of an extraction.
+type Report struct {
+	Files    int
+	Dirs     int
+	Skipped  int
+	Renamed  int
+	Written  int64
+	Errors   []ItemError
+	Canceled bool
+	Elapsed  time.Duration
+}
+
+// ErrUnsafePath is returned when a planned path would leave the destination.
+var ErrUnsafePath = errors.New("extract: unsafe path")
+
+// Run writes the planned rows under dest. Errors are collected per item so
+// one bad file does not stop the rest.
+func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt Options, onProgress func(Progress)) Report {
+	start := time.Now()
+	rep := Report{}
+	dest = filepath.Clean(dest)
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		rep.Errors = append(rep.Errors, ItemError{Path: dest, Err: err})
+		rep.Elapsed = time.Since(start)
+		return rep
+	}
+
+	var totalBytes int64
+	var totalFiles int
+	for _, r := range rows {
+		if r.Skip {
+			rep.Skipped++
+			continue
+		}
+		if !r.Entry.IsDir {
+			totalBytes += r.Entry.Size
+			totalFiles++
+		}
+	}
+	var doneBytes int64
+	var doneFiles int
+	lastReport := time.Now().Add(-time.Second)
+	report := func(current string) {
+		if onProgress == nil {
+			return
+		}
+		if time.Since(lastReport) < 80*time.Millisecond && doneBytes != totalBytes {
+			return
+		}
+		lastReport = time.Now()
+		onProgress(Progress{
+			Done: doneBytes, Total: totalBytes,
+			FilesDone: doneFiles, FilesTotal: totalFiles,
+			Current: current,
+		})
+	}
+	report("")
+
+	type dirMeta struct {
+		path string
+		mode os.FileMode
+		mod  time.Time
+	}
+	var dirs []dirMeta
+
+	for _, r := range rows {
+		if err := ctx.Err(); err != nil {
+			rep.Canceled = true
+			break
+		}
+		if r.Skip {
+			continue
+		}
+		full, err := targetPath(dest, r.DiskName)
+		if err != nil {
+			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+			continue
+		}
+		if r.Entry.IsDir {
+			if err := os.MkdirAll(full, 0o755); err != nil {
+				rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+				continue
+			}
+			rep.Dirs++
+			dirs = append(dirs, dirMeta{full, r.Entry.Mode.Perm(), r.Entry.ModTime})
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+			continue
+		}
+
+		final, renamed, err := resolveExisting(full, opt.Conflict, r.Entry.IsDir)
+		if err != nil {
+			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+			continue
+		}
+		if final == "" {
+			rep.Skipped++
+			continue
+		}
+		if renamed {
+			rep.Renamed++
+		}
+
+		if r.IsLink {
+			if err := writeSymlink(ar, r.Entry, final); err != nil {
+				rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+				continue
+			}
+			doneFiles++
+			rep.Files++
+			report(r.Output)
+			continue
+		}
+
+		rc, err := ar.Open(r.Entry.Index)
+		if err != nil {
+			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+			continue
+		}
+		n, err := writeFile(ctx, rc, final, r.Entry, opt)
+		rc.Close()
+		if err != nil {
+			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+			continue
+		}
+		doneBytes += n
+		doneFiles++
+		rep.Files++
+		rep.Written += n
+		report(r.Output)
+	}
+
+	// Restore directory metadata after all children exist.
+	sort.SliceStable(dirs, func(i, j int) bool {
+		return strings.Count(dirs[i].path, string(os.PathSeparator)) > strings.Count(dirs[j].path, string(os.PathSeparator))
+	})
+	for _, d := range dirs {
+		if opt.PreservePerms {
+			_ = os.Chmod(d.path, safeMode(d.mode, true))
+		}
+		if opt.PreserveTimes && !d.mod.IsZero() {
+			_ = os.Chtimes(d.path, d.mod, d.mod)
+		}
+	}
+	report("")
+	rep.Elapsed = time.Since(start)
+	return rep
+}
+
+func targetPath(dest, rel string) (string, error) {
+	if rel == "" {
+		return "", ErrUnsafePath
+	}
+	full := filepath.Join(dest, filepath.FromSlash(rel))
+	check, err := filepath.Rel(dest, full)
+	if err != nil {
+		return "", ErrUnsafePath
+	}
+	if check == ".." || strings.HasPrefix(check, ".."+string(os.PathSeparator)) {
+		return "", ErrUnsafePath
+	}
+	return full, nil
+}
+
+// resolveExisting applies the conflict policy. A nil path means skip.
+func resolveExisting(full string, policy ConflictPolicy, isDir bool) (string, bool, error) {
+	_, err := os.Lstat(full)
+	if os.IsNotExist(err) {
+		return full, false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	switch policy {
+	case Skip:
+		return "", false, nil
+	case Overwrite:
+		return full, false, nil
+	default:
+		dir := filepath.Dir(full)
+		base := filepath.Base(full)
+		ext := ""
+		if !isDir {
+			ext = filepath.Ext(base)
+			base = strings.TrimSuffix(base, ext)
+		}
+		for n := 1; n < 10000; n++ {
+			candidate := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, n, ext))
+			if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+				return candidate, true, nil
+			}
+		}
+		return "", false, fmt.Errorf("too many name conflicts: %s", full)
+	}
+}
+
+func writeFile(ctx context.Context, r io.Reader, final string, e archive.Entry, opt Options) (int64, error) {
+	dir := filepath.Dir(final)
+	tmp, err := os.CreateTemp(dir, ".unmoji-part-*")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return 0, err
+	}
+	buf := make([]byte, 128*1024)
+	var written int64
+	for {
+		if err := ctx.Err(); err != nil {
+			tmp.Close()
+			return written, err
+		}
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			if _, werr := tmp.Write(buf[:n]); werr != nil {
+				tmp.Close()
+				return written, werr
+			}
+			written += int64(n)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			tmp.Close()
+			return written, rerr
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return written, err
+	}
+	if opt.PreservePerms {
+		_ = os.Chmod(tmpName, safeMode(e.Mode.Perm(), false))
+	}
+	if opt.PreserveTimes && !e.ModTime.IsZero() {
+		_ = os.Chtimes(tmpName, e.ModTime, e.ModTime)
+	}
+	if err := os.Rename(tmpName, final); err != nil {
+		// On Windows, rename cannot replace an existing file.
+		_ = os.Remove(final)
+		if err2 := os.Rename(tmpName, final); err2 != nil {
+			return written, err
+		}
+	}
+	return written, nil
+}
+
+func writeSymlink(ar archive.Archive, e archive.Entry, final string) error {
+	target := e.LinkTarget
+	if target == "" {
+		rc, err := ar.Open(e.Index)
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(io.LimitReader(rc, 4096))
+		rc.Close()
+		if err != nil {
+			return err
+		}
+		target = string(b)
+	}
+	if filepath.IsAbs(target) {
+		return fmt.Errorf("symlink target is absolute: %s", target)
+	}
+	resolved := filepath.Join(filepath.Dir(final), target)
+	rel, err := filepath.Rel(filepath.Dir(final), resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("symlink target escapes destination: %s", target)
+	}
+	_ = os.Remove(final)
+	return os.Symlink(target, final)
+}
+
+func safeMode(m os.FileMode, isDir bool) os.FileMode {
+	m &= os.ModePerm
+	// Do not restore setuid/setgid from an untrusted archive.
+	m &^= os.ModeSetuid | os.ModeSetgid
+	if m == 0 {
+		if isDir {
+			return 0o755
+		}
+		return 0o644
+	}
+	return m
+}
