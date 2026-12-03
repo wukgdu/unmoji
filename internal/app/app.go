@@ -58,10 +58,28 @@ type App struct {
 	pendingPath    string
 	pendingFormat  archive.Format
 
+	archiveSize   int64
 	destPath      string
+	destChecked   string
+	destExists    map[int]bool
+	destConflicts int
+	destFree      uint64
+	destFreeErr   error
+
+	conflict      string
+	showConflict  bool
+	safetyWarning string
+	confirmRisks  bool
+
 	preserveTimes bool
 	preservePerms bool
 	skipJunk      bool
+
+	entryEnc      map[int]encoding.ID
+	treeMode      bool
+	treeList      ui.ListState
+	treeCollapsed map[string]bool
+	treeView      []treeRow
 
 	extracting   bool
 	showProgress bool
@@ -82,6 +100,10 @@ func New() *App {
 		preservePerms: true,
 		skipJunk:      true,
 		selected:      -1,
+		conflict:      "rename",
+		destExists:    map[int]bool{},
+		entryEnc:      map[int]encoding.ID{},
+		treeCollapsed: map[string]bool{},
 	}
 }
 
@@ -193,6 +215,7 @@ func (a *App) open(path, password string) {
 			}
 			a.ar = ar
 			a.archivePath = path
+			a.archiveSize = info.Size()
 			a.password = password
 			a.entries = entries
 			a.format = format
@@ -204,6 +227,14 @@ func (a *App) open(path, password string) {
 				a.sourceEnc = encoding.UTF8
 			}
 			a.destEnc = string(encoding.UTF8)
+			a.entryEnc = map[int]encoding.ID{}
+			a.treeCollapsed = map[string]bool{}
+			a.destExists = map[int]bool{}
+			a.destConflicts = 0
+			a.destChecked = ""
+			a.safetyWarning = ""
+			a.confirmRisks = false
+			a.loadErr = ""
 			a.checked = make([]bool, len(entries))
 			for i := range a.checked {
 				a.checked[i] = true
@@ -246,9 +277,17 @@ func (a *App) rebuild() {
 		PreservePerms: a.preservePerms,
 		SkipJunk:      a.skipJunk,
 		Selected:      a.checked,
+		EntryEncoding: a.entryEnc,
 	})
 	a.rows = rows
 	a.stats = stats
+	oldSafety := a.safetyWarning
+	a.updateSafety()
+	if a.safetyWarning != oldSafety {
+		a.confirmRisks = false
+	}
+	// The destination was checked against names from the old encoding.
+	a.destChecked = ""
 }
 
 func (a *App) setSourceChoice(id string) {
@@ -288,6 +327,10 @@ func (a *App) setFormat(id string) {
 	a.formatChoice = string(f)
 	_ = old.Close()
 	a.entries = ar.Entries()
+	a.entryEnc = map[int]encoding.ID{}
+	a.treeCollapsed = map[string]bool{}
+	a.destChecked = ""
+	a.confirmRisks = false
 	a.checked = make([]bool, len(a.entries))
 	for i := range a.checked {
 		a.checked[i] = true
@@ -432,12 +475,39 @@ func (a *App) beginExtract() {
 	if a.destPath == "" {
 		a.destPath = filepath.Dir(a.archivePath)
 	}
+	a.refreshDestConflicts()
+	a.updateSafety()
+	a.confirmRisks = false
 	a.showExtract = true
 }
 
 func (a *App) startExtract() {
 	if a.ar == nil || a.extracting {
 		return
+	}
+	if a.destPath == "" {
+		a.destPath = filepath.Dir(a.archivePath)
+	}
+	a.refreshDestConflicts()
+	a.updateSafety()
+	if a.safetyWarning != "" && !a.confirmRisks {
+		a.loadErr = "解压前请先确认安全提示。"
+		a.showExtract = true
+		return
+	}
+	if a.destFreeErr == nil && a.stats.Bytes > 0 && uint64(a.stats.Bytes) > a.destFree {
+		a.loadErr = fmt.Sprintf("目标磁盘空间不足：需要 %s，可用 %s", humanBytes(a.stats.Bytes), humanBytes(int64(a.destFree)))
+		a.showExtract = true
+		return
+	}
+	policy := conflictPolicy(a.conflict)
+	if policy == extract.Ask {
+		if a.destConflicts > 0 {
+			a.showConflict = true
+			a.showExtract = true
+			return
+		}
+		policy = extract.Rename
 	}
 	if a.hasEncrypted() && a.password == "" {
 		a.loadErr = "这个压缩包已加密，请输入密码。"
@@ -483,7 +553,7 @@ func (a *App) startExtract() {
 	opt := extract.Options{
 		PreserveTimes: a.preserveTimes,
 		PreservePerms: a.preservePerms,
-		Conflict:      extract.Rename,
+		Conflict:      policy,
 	}
 	run := func() {
 		rep := extract.Run(ctx, ar, rows, dest, opt, func(p extract.Progress) {
@@ -524,7 +594,11 @@ func (a *App) pickDest() {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		a.update(func() { a.destPath = paths[0] })
+		a.update(func() {
+			a.destPath = paths[0]
+			a.confirmRisks = false
+			a.refreshDestConflicts()
+		})
 	}()
 }
 

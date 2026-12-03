@@ -25,6 +25,9 @@ const (
 	Overwrite
 	// Skip leaves the existing file alone.
 	Skip
+	// Ask means the app asks the user before extraction which of the above to
+	// use. Run treats it as Rename if it ever arrives here.
+	Ask
 )
 
 // Options controls planning and extraction.
@@ -36,6 +39,9 @@ type Options struct {
 	PreservePerms bool
 	SkipJunk      bool
 	Selected      []bool
+	// EntryEncoding overrides Source for individual entries, keyed by their
+	// index in the archive.
+	EntryEncoding map[int]encoding.ID
 }
 
 // Row is one planned entry.
@@ -48,6 +54,7 @@ type Row struct {
 	Changed  bool
 	IsLink   bool
 	Skip     bool
+	Override encoding.ID
 	Warnings []string
 }
 
@@ -71,8 +78,9 @@ func Build(entries []archive.Entry, opt Options) ([]Row, Stats) {
 	seen := make(map[string]bool, len(entries))
 
 	for i, e := range entries {
-		name, naive, warnings := decodeName(e, opt.Source)
-		row := Row{Entry: e, Name: name, Naive: naive, Changed: name != naive}
+		override := opt.EntryEncoding[i]
+		name, naive, warnings := decodeName(e, opt.Source, override)
+		row := Row{Entry: e, Name: name, Naive: naive, Changed: name != naive, Override: override}
 		if opt.Selected != nil {
 			if i >= len(opt.Selected) || !opt.Selected[i] {
 				row.Skip = true
@@ -140,13 +148,16 @@ func Build(entries []archive.Entry, opt Options) ([]Row, Stats) {
 	return rows, stats
 }
 
-func decodeName(e archive.Entry, source encoding.ID) (name, naive string, warnings []string) {
+func decodeName(e archive.Entry, source, override encoding.ID) (name, naive string, warnings []string) {
 	raw := e.RawName
 	switch {
 	case e.UnicodeName != "":
 		return e.UnicodeName, e.UnicodeName, nil
 	case e.NameUTF8:
 		return string(raw), string(raw), nil
+	}
+	if override != "" && override != encoding.Auto {
+		source = override
 	}
 	naive = strings.ToValidUTF8(string(raw), "\uFFFD")
 	if source == encoding.Auto {

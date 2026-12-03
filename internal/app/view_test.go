@@ -169,3 +169,44 @@ func TestViewOpensEncodingMenu(t *testing.T) {
 		t.Fatalf("encoding menu did not open; texts: %v", tt.Texts())
 	}
 }
+
+func TestViewTreeMode(t *testing.T) {
+	a := newLoadedApp(t)
+	a.treeMode = true
+	tt := ui.NewTester(a.View, 1200, 820)
+	if !tt.HasText("图片") {
+		t.Fatalf("tree rows missing; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("报告.txt") {
+		t.Errorf("file name missing from tree; texts: %v", tt.Texts())
+	}
+}
+
+func TestViewConflictModal(t *testing.T) {
+	a := newLoadedApp(t)
+	a.destPath = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(a.destPath, "项目"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.destPath, "项目", "报告.txt"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.conflict = "ask"
+	tt := ui.NewTester(a.View, 1200, 820)
+	if err := tt.Click("开始解压"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("开始解压"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if !a.showConflict {
+		t.Fatalf("conflict modal did not open; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("覆盖全部") {
+		t.Errorf("conflict choices missing")
+	}
+}

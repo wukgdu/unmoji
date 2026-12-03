@@ -8,6 +8,7 @@ require (
 	github.com/lobehub/lobe-mygo v0.0.0-20261116124832-d88b4ad7f238
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/yeka/zip v0.0.0-20231116150916-03d6312748a9
+	golang.org/x/sys v0.48.0
 	golang.org/x/text v0.43.0
 )
 
@@ -30,7 +31,6 @@ require (
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/image v0.46.0 // indirect
 	golang.org/x/net v0.59.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 )
 
 tool github.com/egoist/mygo/cmd/mygo

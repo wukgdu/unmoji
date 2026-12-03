@@ -37,7 +37,11 @@ func (a *App) View(c *ui.Context) {
 				a.fileCard(c)
 				a.encodingCard(c)
 				a.toolbar(c)
-				a.tableCard(c)
+				if a.treeMode {
+					a.treeCard(c)
+				} else {
+					a.tableCard(c)
+				}
 			}
 		})
 		if a.selDirty {
@@ -213,6 +217,28 @@ func (a *App) detectionTag(c *ui.Context) {
 	})
 }
 
+func conflictOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: "rename", Label: "重命名保留两者"},
+		{Value: "overwrite", Label: "覆盖已有文件"},
+		{Value: "skip", Label: "跳过已有文件"},
+		{Value: "ask", Label: "有冲突时询问"},
+	}
+}
+
+func conflictHint(s string) string {
+	switch s {
+	case "overwrite":
+		return "同名文件会被覆盖"
+	case "skip":
+		return "同名文件会被跳过"
+	case "ask":
+		return "有同名文件时再询问"
+	default:
+		return "同名文件自动改为“名称 (1)”"
+	}
+}
+
 func formatOptions() []field.SelectOption {
 	return []field.SelectOption{
 		{Value: string(archive.Unknown), Label: "自动识别"},
@@ -290,6 +316,19 @@ func (a *App) toolbar(c *ui.Context) {
 				a.selected = -1
 			}
 		}
+		for _, mode := range []struct {
+			label string
+			tree  bool
+		}{{"平铺", false}, {"树形", true}} {
+			variant := action.Text
+			if a.treeMode == mode.tree {
+				variant = action.Primary
+			}
+			if action.Button(c, mode.label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
+				a.treeMode = mode.tree
+				a.selected = -1
+			}
+		}
 		ui.Box(c).Grow(1)
 		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(func() { a.setAll(true) })
@@ -306,13 +345,20 @@ func (a *App) tableCard(c *ui.Context) {
 		Clip().Children(func() {
 		cols := []ui.TableColumn{
 			{Title: "", ID: "check", Width: 36, Fixed: true},
-			{Title: "状态", ID: "status", Width: 62, Fixed: true},
+			{Title: "状态", ID: "status", Width: 56, Fixed: true},
+			{Title: "目标", ID: "target", Width: 56, Fixed: true},
 			{Title: "原始名（按字节直读）", ID: "raw"},
 			{Title: "解压后文件名", ID: "fixed"},
 			{Title: "大小", ID: "size", Width: 88, Align: ui.End},
 			{Title: "修改时间", ID: "time", Width: 142},
+			{Title: "编码", ID: "enc", Width: 64},
 		}
 		a.table.Selected = &a.selected
+		a.table.CellMenu = func(m *ui.Menu, row, col int) {
+			if row >= 0 && row < len(a.viewRows) {
+				a.buildEntryMenu(m, a.viewRows[row])
+			}
+		}
 		ui.Table(c, &a.table, cols, len(a.viewRows), func(row, col int) {
 			idx := a.viewRows[row]
 			r := a.rows[idx]
@@ -323,24 +369,23 @@ func (a *App) tableCard(c *ui.Context) {
 					a.selDirty = true
 				}
 			case 1:
-				label, color := "正常", tk.TextTertiary
-				switch {
-				case r.Skip:
-					label, color = "跳过", tk.TextTertiary
-				case len(r.Warnings) > 0:
-					label, color = "注意", tk.Warning
-				case r.Changed:
-					label, color = "修复", tk.Primary
-				}
+				label, color := rowStatus(r, tk)
 				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
 			case 2:
+				if a.destChecked == a.destPath && a.destExists[idx] && !r.Skip {
+					ui.Text(c, "已存在").FontSize(12).TextColor(tk.Warning).SingleLine().
+						Tooltip("目标目录中已有同名文件或目录")
+				} else {
+					ui.Text(c, "—").FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+				}
+			case 3:
 				name := r.Naive
 				if name == "" {
 					name = "—"
 				}
 				ui.Text(c, name).FontSize(12).TextColor(tk.TextTertiary).SingleLine().
 					Tooltip(name)
-			case 3:
+			case 4:
 				name := r.Output
 				if r.Entry.IsDir {
 					name += "/"
@@ -358,17 +403,90 @@ func (a *App) tableCard(c *ui.Context) {
 				if len(r.Warnings) > 0 {
 					t.Tooltip(strings.Join(r.Warnings, "\n"))
 				}
-			case 4:
-				ui.Text(c, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).TextAlign(ui.End).SingleLine()
 			case 5:
+				ui.Text(c, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).TextAlign(ui.End).SingleLine()
+			case 6:
 				ts := "—"
 				if !r.Entry.ModTime.IsZero() {
 					ts = r.Entry.ModTime.Format("2006-01-02 15:04")
 				}
 				ui.Text(c, ts).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			case 7:
+				label, color, tip := entryEncoding(r, tk)
+				ui.Text(c, label).FontSize(11).TextColor(color).SingleLine().Tooltip(tip)
 			}
 		}).Grow(1).Basis(0).MinHeight(0)
 	})
+}
+
+func rowStatus(r extract.Row, tk *theme.Tokens) (string, ui.Color) {
+	switch {
+	case r.Skip:
+		return "跳过", tk.TextTertiary
+	case len(r.Warnings) > 0:
+		return "注意", tk.Warning
+	case r.Changed:
+		return "修复", tk.Primary
+	default:
+		return "正常", tk.TextTertiary
+	}
+}
+
+func entryEncoding(r extract.Row, tk *theme.Tokens) (label string, color ui.Color, tip string) {
+	if r.Entry.NameUTF8 || r.Entry.UnicodeName != "" {
+		return "Unicode", tk.TextTertiary, "文件名已经是 Unicode"
+	}
+	if r.Override != "" && r.Override != encoding.Auto {
+		return shortEncoding(r.Override), tk.Primary, "此文件单独使用 " + encoding.Label(r.Override)
+	}
+	return "全局", tk.TextTertiary, "使用源编码下拉框的选择"
+}
+
+func shortEncoding(id encoding.ID) string {
+	switch id {
+	case encoding.UTF8:
+		return "UTF-8"
+	case encoding.GB18030:
+		return "GB18030"
+	case encoding.GBK:
+		return "GBK"
+	case encoding.GB2312:
+		return "GB2312"
+	case encoding.Big5:
+		return "Big5"
+	case encoding.CP950:
+		return "CP950"
+	case encoding.ShiftJIS:
+		return "SJIS"
+	case encoding.EUCJP:
+		return "EUC-JP"
+	case encoding.ISO2022JP:
+		return "ISO-2022-JP"
+	case encoding.EUCKR:
+		return "EUC-KR"
+	case encoding.CP949:
+		return "CP949"
+	case encoding.CP437:
+		return "CP437"
+	case encoding.CP850:
+		return "CP850"
+	case encoding.CP1252:
+		return "CP1252"
+	case encoding.CP1250:
+		return "CP1250"
+	case encoding.CP1251:
+		return "CP1251"
+	case encoding.CP866:
+		return "CP866"
+	case encoding.ISO88591:
+		return "Latin-1"
+	case encoding.KOI8R:
+		return "KOI8-R"
+	case encoding.MacRoman:
+		return "MacRoman"
+	default:
+		return encoding.Label(id)
+	}
 }
 
 func sizeLabel(r extract.Row) string {
@@ -401,7 +519,7 @@ func (a *App) footer(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, "解压位置每次询问").FontSize(12).TextColor(tk.TextSecondary)
+			ui.Text(c, "解压位置每次询问 · 右键文件可单独指定编码").FontSize(12).TextColor(tk.TextSecondary)
 			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 警告 %d",
 				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Warnings)).
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
@@ -471,13 +589,46 @@ func (a *App) modals(c *ui.Context) {
 				a.stats.Selected, humanBytes(a.stats.Bytes))).
 				FontSize(13).TextColor(theme.TokensOf(c).TextSecondary)
 			ui.Box(c).Height(8)
-			ui.TextInput(c, &a.destPath).Placeholder("解压位置").FillWidth()
+			destInput := ui.TextInput(c, &a.destPath).Placeholder("解压位置").FillWidth()
+			if destInput.Submitted() {
+				a.confirmRisks = false
+				a.refreshDestConflicts()
+			}
 			ui.Row(c).Gap(8).Margin(8, 0, 0, 0).Children(func() {
 				action.Button(c, "选择文件夹…", action.ButtonProps{Size: theme.Small}).
 					OnClick(a.pickDest)
 				ui.Text(c, "默认是压缩包所在文件夹。").
 					FontSize(11).TextColor(theme.TokensOf(c).TextTertiary)
 			})
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Margin(8, 0, 0, 0).Children(func() {
+				display.Text(c, "同名冲突", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+				selectMenu(c, &a.conflict, conflictOptions(), 190)
+				ui.Text(c, conflictHint(a.conflict)).
+					FontSize(11).TextColor(theme.TokensOf(c).TextTertiary)
+			})
+			if a.destConflicts > 0 {
+				feedback.Alert(c, fmt.Sprintf("目标目录已有 %d 个同名文件/目录", a.destConflicts), feedback.AlertProps{
+					Type:        feedback.Warning,
+					Description: "解压时会按上面的冲突策略处理。",
+				})
+				ui.Box(c).Height(6)
+			}
+			if a.destFreeErr == nil {
+				ui.Text(c, "目标磁盘可用 "+humanBytes(int64(a.destFree))).
+					FontSize(11).TextColor(theme.TokensOf(c).TextTertiary)
+				if a.stats.Bytes > 0 && uint64(a.stats.Bytes) > a.destFree {
+					feedback.Alert(c, "磁盘空间不足", feedback.AlertProps{
+						Type:        feedback.Error,
+						Description: fmt.Sprintf("需要 %s，可用 %s", humanBytes(a.stats.Bytes), humanBytes(int64(a.destFree))),
+					})
+				}
+			}
+			if a.safetyWarning != "" {
+				feedback.Alert(c, "安全提示", feedback.AlertProps{
+					Type: feedback.Warning, Description: a.safetyWarning,
+				})
+				choice.Checkbox(c, &a.confirmRisks, "我已了解风险，仍要解压", choice.CheckboxProps{})
+			}
 			if a.format == archive.RAR || a.format == archive.SevenZ || a.hasEncrypted() {
 				ui.TextInput(c, &a.password).Password().Placeholder("密码（如果压缩包加密）").FillWidth()
 				ui.Box(c).Height(6)
@@ -489,13 +640,41 @@ func (a *App) modals(c *ui.Context) {
 			choice.Checkbox(c, &a.preserveTimes, "保留修改时间", choice.CheckboxProps{})
 			choice.Checkbox(c, &a.preservePerms, "保留文件权限", choice.CheckboxProps{})
 			choice.Checkbox(c, &a.skipJunk, "跳过 __MACOSX、.DS_Store 等系统文件", choice.CheckboxProps{})
-			ui.Text(c, "同名文件会自动重命名保留两者，不会覆盖。").
-				FontSize(11).TextColor(theme.TokensOf(c).TextTertiary).Margin(6, 0, 0, 0)
 		})
 		if ok {
 			a.showExtract = false
 			a.startExtract()
 		}
+	}
+
+	if a.showConflict {
+		feedback.Modal(c, &a.showConflict, feedback.ModalProps{
+			Title: "目标目录已有同名文件", NoFooter: true, Width: 540,
+		}, func() {
+			ui.Text(c, fmt.Sprintf("目标目录中已有 %d 个同名文件/目录。请选择处理方式：", a.destConflicts)).
+				FontSize(13).TextColor(theme.TokensOf(c).TextSecondary)
+			ui.Box(c).Height(10)
+			ui.Row(c).Gap(8).Wrap().Children(func() {
+				if action.Button(c, "覆盖全部", action.ButtonProps{Variant: action.Default}).Clicked() {
+					a.conflict = "overwrite"
+					a.showConflict = false
+					a.startExtract()
+				}
+				if action.Button(c, "跳过全部", action.ButtonProps{Variant: action.Default}).Clicked() {
+					a.conflict = "skip"
+					a.showConflict = false
+					a.startExtract()
+				}
+				if action.Button(c, "重命名保留两者", action.ButtonProps{Variant: action.Primary}).Clicked() {
+					a.conflict = "rename"
+					a.showConflict = false
+					a.startExtract()
+				}
+				if action.Button(c, "取消", action.ButtonProps{Variant: action.Text}).Clicked() {
+					a.showConflict = false
+				}
+			})
+		})
 	}
 
 	if a.showProgress {
