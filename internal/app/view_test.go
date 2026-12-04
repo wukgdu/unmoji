@@ -197,3 +197,20 @@ func TestConflictHidesProgress(t *testing.T) {
 		t.Fatal("progress modal is still shown over the conflict prompt")
 	}
 }
+
+func TestAboutModal(t *testing.T) {
+	a := newLoadedApp(t)
+	a.OpenAbout()
+	tt := ui.NewTester(a.View, 1200, 820)
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("解乱 Unmoji") {
+		t.Fatalf("about title missing; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("github.com/wukgdu") {
+		t.Fatalf("maintainer missing; texts: %v", tt.Texts())
+	}
+	if !tt.HasText("版本") {
+		t.Fatalf("version label missing; texts: %v", tt.Texts())
+	}
+}

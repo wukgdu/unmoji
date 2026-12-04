@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"log"
 	"os"
 
@@ -16,7 +17,17 @@ import (
 //go:embed resources/icon.png
 var iconPNG []byte
 
+//go:embed mygo.json
+var mygoConfig []byte
+
 func main() {
+	var cfg struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(mygoConfig, &cfg); err == nil && cfg.Version != "" {
+		mygo.App.SetVersion(cfg.Version)
+	}
+
 	s := settings.Load()
 	// An explicit MYGO_GPU wins, so CPU can be forced for troubleshooting.
 	switch os.Getenv("MYGO_GPU") {

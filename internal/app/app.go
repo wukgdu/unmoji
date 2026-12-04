@@ -100,6 +100,7 @@ type App struct {
 	settingsDraft string
 	settingsErr   string
 	showRestart   bool
+	showAbout     bool
 }
 
 // New makes an empty app.
@@ -154,6 +155,9 @@ func (a *App) Window() *mygo.Window { return a.win }
 
 // SetRenderer records the renderer chosen at startup.
 func (a *App) SetRenderer(r settings.Renderer) { a.renderer = r }
+
+// OpenAbout shows the about dialog.
+func (a *App) OpenAbout() { a.showAbout = true }
 
 // OpenSettings shows the preferences dialog.
 func (a *App) OpenSettings() {

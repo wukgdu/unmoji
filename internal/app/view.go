@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/choice"
@@ -72,6 +73,8 @@ func (a *App) header(c *ui.Context) {
 		ui.Text(c, "把乱码文件名恢复成它本来的样子").FontSize(12).TextColor(tk.TextTertiary)
 		action.Button(c, "设置", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(a.OpenSettings)
+		action.Button(c, "关于", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(a.OpenAbout)
 	})
 }
 
@@ -575,6 +578,50 @@ func (a *App) footer(c *ui.Context) {
 }
 
 func (a *App) modals(c *ui.Context) {
+	if a.showAbout {
+		version := mygo.App.Version()
+		if version == "" {
+			version = "开发版"
+		}
+		feedback.Modal(c, &a.showAbout, feedback.ModalProps{
+			Title: "关于", NoFooter: true, Width: 560,
+		}, func() {
+			tk := theme.TokensOf(c)
+			ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+				if a.icon != nil {
+					ui.Image(c, a.icon).Size(56, 56).Radius(14).Clip().Shrink(0)
+				}
+				ui.Column(c).Gap(2).Children(func() {
+					ui.Text(c, "解乱 Unmoji").FontSize(20).FontWeight(600).TextColor(tk.Text)
+					ui.Text(c, "把乱码文件名恢复成它本来的样子").FontSize(12).TextColor(tk.TextTertiary)
+				})
+			})
+			ui.Box(c).Height(12)
+			display.Text(c, "解乱是一个修复压缩包乱码文件名的桌面工具：自动识别源编码，预览原始名与修复名，再安全解压并保留文件属性。", display.TextProps{
+				Type: display.TextSecondary,
+			})
+			ui.Box(c).Height(12)
+			ui.Row(c).Gap(8).Children(func() {
+				display.Text(c, "版本", display.TextProps{Type: display.TextSecondary})
+				ui.Text(c, version).FontSize(13).TextColor(tk.Text)
+			})
+			ui.Row(c).Gap(8).Children(func() {
+				display.Text(c, "维护者", display.TextProps{Type: display.TextSecondary})
+				ui.Link(c, "github.com/wukgdu", "https://github.com/wukgdu")
+			})
+			ui.Row(c).Gap(8).Children(func() {
+				display.Text(c, "构建", display.TextProps{Type: display.TextSecondary})
+				ui.Text(c, "Go · MyGo 原生 UI · Lobe MyGo").FontSize(13).TextColor(tk.Text)
+			})
+			ui.Box(c).Height(12)
+			ui.Row(c).Justify(ui.End).Children(func() {
+				if action.Button(c, "关闭", action.ButtonProps{Variant: action.Primary}).Clicked() {
+					a.showAbout = false
+				}
+			})
+		})
+	}
+
 	if a.showSettings {
 		ok := feedback.Modal(c, &a.showSettings, feedback.ModalProps{
 			Title: "设置", OkText: "保存", CancelText: "取消", Width: 520,
