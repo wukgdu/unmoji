@@ -92,4 +92,7 @@ func (a *App) setEntryEncoding(idx int, id encoding.ID) {
 		a.entryEnc[idx] = id
 	}
 	a.rebuild()
+	if p := a.entrySelect[idx]; p != nil && idx < len(a.rows) {
+		*p = entryEncodingValue(a.rows[idx])
+	}
 }

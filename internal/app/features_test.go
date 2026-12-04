@@ -148,3 +148,22 @@ func TestFriendlyOpenErrorFormat(t *testing.T) {
 		t.Errorf("known format message = %q", got)
 	}
 }
+
+func TestEntrySelectPersistsChoice(t *testing.T) {
+	a := newLoadedApp(t)
+	const idx = 1
+	p := a.entrySelectValue(idx, a.rows[idx])
+	if p != a.entrySelectValue(idx, a.rows[idx]) {
+		t.Fatal("select value is not stable across builds")
+	}
+	*p = string(encoding.Big5)
+	if *p != entryEncodingValue(a.rows[idx]) {
+		a.setEntryEncoding(idx, encoding.ID(*p))
+	}
+	if a.rows[idx].Override != encoding.Big5 {
+		t.Errorf("override = %q, want Big5", a.rows[idx].Override)
+	}
+	if *p != string(encoding.Big5) {
+		t.Errorf("select value = %q, want Big5", *p)
+	}
+}

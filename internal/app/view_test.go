@@ -214,3 +214,19 @@ func TestAboutModal(t *testing.T) {
 		t.Fatalf("version label missing; texts: %v", tt.Texts())
 	}
 }
+
+func TestEntrySourceSelectClick(t *testing.T) {
+	a := newLoadedApp(t)
+	tt := ui.NewTester(a.View, 1200, 820)
+	if err := tt.Click("全局"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("GBK"); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.rows) < 2 || a.rows[1].Override != encoding.GBK {
+		t.Fatalf("rows[1] = %+v, want GBK override", a.rows[1])
+	}
+}

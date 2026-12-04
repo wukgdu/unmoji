@@ -21,9 +21,12 @@ func selectMenu(c *ui.Context, selected *string, options []field.SelectOption, w
 // selectMenuLabeled is selectMenu with a fixed label in the trigger, while the
 // options keep their own labels. entrySourceSelect uses it to show the
 // effective encoding instead of the "follow the global encoding" option text.
-func selectMenuLabeled(c *ui.Context, selected *string, options []field.SelectOption, width float32, triggerLabel string) ui.Element {
+func selectMenuLabeled(c *ui.Context, selected *string, options []field.SelectOption, width float32, triggerLabel string, onChange ...func(string)) ui.Element {
 	tk := theme.TokensOf(c)
 	sel := ui.SelectBase(c, selected)
+	if len(onChange) > 0 && onChange[0] != nil {
+		sel.Trigger = sel.Trigger.OnChange(func() { onChange[0](*selected) })
+	}
 
 	tr := sel.Trigger.MinHeight(32).Padding(4, 11).Gap(8).Radius(tk.BorderRadiusSM).
 		FontSize(14).AlignItems(ui.Center).TextColor(tk.Text).Cursor(ui.CursorPointer).

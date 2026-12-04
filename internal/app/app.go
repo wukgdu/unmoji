@@ -81,6 +81,7 @@ type App struct {
 	skipJunk      bool
 
 	entryEnc      map[int]encoding.ID
+	entrySelect   map[int]*string
 	treeMode      bool
 	treeList      ui.ListState
 	treeCollapsed map[string]bool
@@ -115,6 +116,7 @@ func New() *App {
 		conflict:      "rename",
 		destExists:    map[int]bool{},
 		entryEnc:      map[int]encoding.ID{},
+		entrySelect:   map[int]*string{},
 		treeCollapsed: map[string]bool{},
 		renderer:      settings.RendererCPU,
 	}
@@ -288,6 +290,7 @@ func (a *App) open(path, password string) {
 			}
 			a.destEnc = string(encoding.UTF8)
 			a.entryEnc = map[int]encoding.ID{}
+			a.entrySelect = map[int]*string{}
 			a.treeCollapsed = map[string]bool{}
 			a.destExists = map[int]bool{}
 			a.destConflicts = 0
@@ -386,6 +389,7 @@ func (a *App) setFormat(id string) {
 	_ = old.Close()
 	a.entries = ar.Entries()
 	a.entryEnc = map[int]encoding.ID{}
+	a.entrySelect = map[int]*string{}
 	a.treeCollapsed = map[string]bool{}
 	a.destChecked = ""
 	a.confirmRisks = false

@@ -145,12 +145,9 @@ func (a *App) treeCard(c *ui.Context) {
 				if n.dir {
 					all, any := a.treeSelection(n.path)
 					on := all
-					el := choice.Checkbox(row.Context.Key("dir:"+n.path), &on, "", choice.CheckboxProps{
+					choice.Checkbox(row.Context.Key("dir:"+n.path), &on, "", choice.CheckboxProps{
 						Size: 16, Indeterminate: any && !all,
-					})
-					if el.Changed() {
-						a.setTreeSelection(n.path, on)
-					}
+					}).OnChange(func() { a.setTreeSelection(n.path, on) })
 					chevron := ui.ButtonBase(row.Context).Size(18, 18).Radius(4).Center()
 					icon := lucide.ChevronRight()
 					if !a.treeCollapsed[n.path] {
@@ -164,10 +161,8 @@ func (a *App) treeCard(c *ui.Context) {
 					}
 					ui.Icon(row.Context, lucide.Folder()).FontSize(16).TextColor(tk.TextSecondary)
 				} else {
-					el := choice.Checkbox(row.Context.Key(n.path), &a.checked[n.idx], "", choice.CheckboxProps{Size: 16})
-					if el.Changed() {
-						a.selDirty = true
-					}
+					choice.Checkbox(row.Context.Key(n.path), &a.checked[n.idx], "", choice.CheckboxProps{Size: 16}).
+						OnChange(func() { a.selDirty = true })
 					ui.Box(row.Context).Width(18).Shrink(0)
 					ui.Icon(row.Context, lucide.File()).FontSize(15).TextColor(tk.TextTertiary)
 				}

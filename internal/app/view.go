@@ -133,11 +133,9 @@ func (a *App) fileCard(c *ui.Context) {
 				ui.Text(c, filepath.Base(a.archivePath)).FontSize(14).FontWeight(600).SingleLine()
 				ui.Text(c, a.archivePath).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 			})
-			prevFormat := a.formatChoice
-			selectMenu(c, &a.formatChoice, formatOptions(), 128)
-			if a.formatChoice != prevFormat {
-				a.setFormat(a.formatChoice)
-			}
+			selectMenuLabeled(c, &a.formatChoice, formatOptions(), 128, "", func(v string) {
+				a.setFormat(v)
+			})
 			display.Tag(c, fmt.Sprintf("%d 个条目", len(a.entries)), display.TagProps{
 				Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
 			})
@@ -167,11 +165,9 @@ func (a *App) encodingCard(c *ui.Context) {
 						OnClick(func() { a.showCandidates = true })
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					prev := a.sourceChoice
-					selectMenu(c, &a.sourceChoice, a.sourceOptions(), 280)
-					if a.sourceChoice != prev {
-						a.setSourceChoice(a.sourceChoice)
-					}
+					selectMenuLabeled(c, &a.sourceChoice, a.sourceOptions(), 280, "", func(v string) {
+						a.setSourceChoice(v)
+					})
 					a.detectionTag(c)
 				})
 				if a.detection.Reason != "" && !a.detection.ASCIIOnly {
@@ -187,11 +183,9 @@ func (a *App) encodingCard(c *ui.Context) {
 						})
 					}
 				})
-				prev := a.destEnc
-				selectMenu(c, &a.destEnc, destOptions(), 280)
-				if a.destEnc != prev {
-					a.setDestination(a.destEnc)
-				}
+				selectMenuLabeled(c, &a.destEnc, destOptions(), 280, "", func(v string) {
+					a.setDestination(v)
+				})
 				ui.Text(c, "现代系统以 Unicode 保存文件名；非 UTF-8 主要用于兼容旧工具。").
 					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 			})
@@ -364,10 +358,8 @@ func (a *App) tableCard(c *ui.Context) {
 			r := a.rows[idx]
 			switch col {
 			case 0:
-				el := choice.Checkbox(c.Key(idx), &a.checked[idx], "", choice.CheckboxProps{Size: 16})
-				if el.Changed() {
-					a.selDirty = true
-				}
+				choice.Checkbox(c.Key(idx), &a.checked[idx], "", choice.CheckboxProps{Size: 16}).
+					OnChange(func() { a.selDirty = true })
 			case 1:
 				label, color := rowStatus(r, tk)
 				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
@@ -436,7 +428,7 @@ func rowStatus(r extract.Row, tk *theme.Tokens) (string, ui.Color) {
 }
 
 func (a *App) entrySourceSelect(c *ui.Context, idx int, r extract.Row, width float32) {
-	current := entryEncodingValue(r)
+	current := a.entrySelectValue(idx, r)
 	label := entryEncodingLabel(r)
 	tip := "此文件使用全局源编码：" + encoding.Label(a.sourceEnc)
 	switch {
@@ -448,10 +440,22 @@ func (a *App) entrySourceSelect(c *ui.Context, idx int, r extract.Row, width flo
 		tip = "此文件已是 UTF-8"
 	}
 	c.Key(fmt.Sprintf("entry-enc-%d", idx))
-	selectMenuLabeled(c, &current, entryEncodingOptions(), width, label).Tooltip(tip)
-	if current != entryEncodingValue(r) {
-		a.setEntryEncoding(idx, encoding.ID(current))
+	selectMenuLabeled(c, current, entryEncodingOptions(), width, label, func(v string) {
+		a.setEntryEncoding(idx, encoding.ID(v))
+	}).Tooltip(tip)
+}
+
+// entrySelectValue keeps the per-row dropdown's value across builds. A local
+// value would lose the choice when the next build replaces it, as MyGo
+// updates bound values after construction.
+func (a *App) entrySelectValue(idx int, r extract.Row) *string {
+	if p := a.entrySelect[idx]; p != nil {
+		return p
 	}
+	v := entryEncodingValue(r)
+	p := &v
+	a.entrySelect[idx] = p
+	return p
 }
 
 // entryEncodingLabel is what the per-row select shows: 全局 when the entry
@@ -719,11 +723,10 @@ func (a *App) modals(c *ui.Context) {
 				a.stats.Selected, humanBytes(a.stats.Bytes))).
 				FontSize(13).TextColor(theme.TokensOf(c).TextSecondary)
 			ui.Box(c).Height(8)
-			destInput := ui.TextInput(c, &a.destPath).Placeholder("解压位置").FillWidth()
-			if destInput.Submitted() {
+			ui.TextInput(c, &a.destPath).Placeholder("解压位置").FillWidth().OnSubmit(func() {
 				a.confirmRisks = false
 				a.refreshDestConflicts()
-			}
+			})
 			ui.Row(c).Gap(8).Margin(8, 0, 0, 0).Children(func() {
 				action.Button(c, "选择文件夹…", action.ButtonProps{Size: theme.Small}).
 					OnClick(a.pickDest)
@@ -769,7 +772,11 @@ func (a *App) modals(c *ui.Context) {
 			}
 			choice.Checkbox(c, &a.preserveTimes, "保留修改时间", choice.CheckboxProps{})
 			choice.Checkbox(c, &a.preservePerms, "保留文件权限", choice.CheckboxProps{})
-			choice.Checkbox(c, &a.skipJunk, "跳过 __MACOSX、.DS_Store 等系统文件", choice.CheckboxProps{})
+			choice.Checkbox(c, &a.skipJunk, "跳过 __MACOSX、.DS_Store 等系统文件", choice.CheckboxProps{}).
+				OnChange(func() {
+					a.confirmRisks = false
+					a.rebuild()
+				})
 		})
 		if ok {
 			a.showExtract = false
