@@ -1,0 +1,188 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
+          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64,windows/arm64" }
+          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check tag matches mygo.json
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+          test "$TAG" = "v$version"
+
+      - name: Test
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test ./...
+          go vet ./...
+          go tool mygo vet .
+
+      - name: Install NSIS for the Windows installers
+        if: matrix.name == 'Windows' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+
+      - name: Build
+        run: go tool mygo build -platform "${{ matrix.platform }}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            build/*/*.dmg
+            build/*/*.exe
+            build/*/*.deb
+            build/*/*.rpm
+            build/*/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 1
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Stage assets
+        run: |
+          set -euo pipefail
+
+          # Artifacts keep their build/<platform>/ layout, so walk the tree.
+          mapfile -d '' files < <(find dist -type f ! -name SHA256SUMS -print0 | sort -z)
+
+          declare -A count
+          for f in "${files[@]}"; do
+            b="${f##*/}"
+            count[$b]=$(( ${count[$b]:-0} + 1 ))
+          done
+
+          ver="${TAG#v}"
+
+          rm -rf assets
+          mkdir -p assets
+          for f in "${files[@]}"; do
+            b="${f##*/}"
+            rel="${f#dist/}"
+            plat=""
+            if [ "$rel" != "$f" ]; then
+              plat="${rel%%/*}"
+              [ "$plat" = "$rel" ] && plat=""
+            fi
+
+            out="assets/$b"
+
+            # Portable builds keep mygo's name (<App>.exe) with no version, and
+            # two platforms produce the same name, so rename them like the
+            # other assets: <slug>-<version>-<platform>.exe. Installers already
+            # carry the version, marked by mygo's "-setup-" in their name.
+            case "$b" in
+              *.exe)
+                if [ -n "$plat" ] && [[ "$b" != *-setup-* ]]; then
+                  stem="$(printf '%s' "${b%.*}" | tr '[:upper:]' '[:lower:]')"
+                  out="assets/${stem}-${ver}-${plat}.exe"
+                fi
+                ;;
+            esac
+
+            # Safety net for any other name built by several platforms.
+            if [ "$out" = "assets/$b" ] && [ "${count[$b]}" -gt 1 ] && [ -n "$plat" ]; then
+              stem="${b%.*}"
+              ext=""
+              case "$b" in *.*) ext=".${b##*.}" ;; esac
+              out="assets/${stem}-${plat}${ext}"
+            fi
+
+            cp -f -- "$f" "$out"
+          done
+
+          ( cd assets && sha256sum -- * > SHA256SUMS && cat SHA256SUMS )
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          mapfile -d '' files < <(find assets -type f -print0 | sort -z)
+
+          # Release notes come from CHANGELOG.md: the section for this
+          # version, up to the next "## ". Without one, GitHub's generated
+          # notes stand in.
+          notes=()
+          have_notes=0
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="${TAG#v}" '
+              $0 ~ "^## " ver "([^0-9.]|$)" { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md > notes.md
+            if [ -n "$(tr -d '[:space:]' < notes.md)" ]; then
+              notes=(--notes-file notes.md)
+              have_notes=1
+            fi
+          fi
+          if [ ${#notes[@]} -eq 0 ]; then
+            notes=(--generate-notes)
+          fi
+
+          flags=()
+          case "$TAG" in
+            *-*) flags+=(--prerelease) ;;
+            *) flags+=(--latest) ;;
+          esac
+
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag \
+              --title "解乱 Unmoji ${TAG#v}" "${notes[@]}" "${flags[@]}"
+          elif [ "$have_notes" = 1 ]; then
+            gh release edit "$TAG" --notes-file notes.md
+          fi
+
+          gh release upload "$TAG" "${files[@]}" --clobber
