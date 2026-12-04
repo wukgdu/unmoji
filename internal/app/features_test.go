@@ -1,12 +1,14 @@
 package app
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/settings"
 )
 
 func TestSetEntryEncoding(t *testing.T) {
@@ -105,5 +107,44 @@ func TestEntryEncodingLabel(t *testing.T) {
 	unicode.Override = encoding.Global
 	if got := entryEncodingLabel(unicode); got != "全局" {
 		t.Errorf("unicode global = %q, want 全局", got)
+	}
+}
+
+func TestSaveRendererSetting(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("MYGO_GPU", "0")
+	a := New()
+	a.settingsDraft = string(settings.RendererGPU)
+	a.saveSettings()
+	if a.settingsErr != "" {
+		t.Fatal(a.settingsErr)
+	}
+	if a.renderer != settings.RendererGPU {
+		t.Errorf("renderer = %q, want gpu", a.renderer)
+	}
+	if !a.showRestart {
+		t.Error("restart prompt not requested")
+	}
+	if got := settings.Load().Renderer; got != settings.RendererGPU {
+		t.Errorf("saved renderer = %q, want gpu", got)
+	}
+	if got := os.Getenv("MYGO_GPU"); got != "1" {
+		t.Errorf("MYGO_GPU = %q, want 1 for the relaunched app", got)
+	}
+	a.showRestart = false
+	a.OpenSettings()
+	if a.settingsDraft != string(settings.RendererGPU) {
+		t.Errorf("reopened settings = %q, want gpu", a.settingsDraft)
+	}
+}
+
+func TestFriendlyOpenErrorFormat(t *testing.T) {
+	got := friendlyOpenError(archive.ErrUnsupported, archive.Unknown)
+	if !strings.Contains(got, "不支持解压此格式") {
+		t.Errorf("unknown format message = %q", got)
+	}
+	got = friendlyOpenError(archive.ErrUnsupported, archive.BZ2)
+	if !strings.Contains(got, "BZ2") || !strings.Contains(got, "不支持解压此格式") {
+		t.Errorf("known format message = %q", got)
 	}
 }

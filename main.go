@@ -10,14 +10,26 @@ import (
 
 	"unmoji/internal/app"
 	"unmoji/internal/archive"
+	"unmoji/internal/settings"
 )
 
 //go:embed resources/icon.png
 var iconPNG []byte
 
 func main() {
+	s := settings.Load()
+	// An explicit MYGO_GPU wins, so CPU can be forced for troubleshooting.
+	switch os.Getenv("MYGO_GPU") {
+	case "0":
+		s.Renderer = settings.RendererCPU
+	case "1":
+		s.Renderer = settings.RendererGPU
+	}
+	s.Apply()
+
 	a := app.New()
 	a.SetIconPNG(iconPNG)
+	a.SetRenderer(s.Renderer)
 
 	if !mygo.App.RequestSingleInstanceLock() {
 		return

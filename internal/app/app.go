@@ -16,6 +16,7 @@ import (
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/settings"
 )
 
 // App is the single window's state. The view reads it on the main thread;
@@ -93,6 +94,12 @@ type App struct {
 
 	report     *extract.Report
 	showReport bool
+
+	renderer      settings.Renderer
+	showSettings  bool
+	settingsDraft string
+	settingsErr   string
+	showRestart   bool
 }
 
 // New makes an empty app.
@@ -108,6 +115,7 @@ func New() *App {
 		destExists:    map[int]bool{},
 		entryEnc:      map[int]encoding.ID{},
 		treeCollapsed: map[string]bool{},
+		renderer:      settings.RendererCPU,
 	}
 }
 
@@ -143,6 +151,50 @@ func (a *App) SetWindow(w *mygo.Window) {
 
 // Window returns the app's window, or nil before it is created.
 func (a *App) Window() *mygo.Window { return a.win }
+
+// SetRenderer records the renderer chosen at startup.
+func (a *App) SetRenderer(r settings.Renderer) { a.renderer = r }
+
+// OpenSettings shows the preferences dialog.
+func (a *App) OpenSettings() {
+	a.settingsDraft = string(a.renderer)
+	a.settingsErr = ""
+	a.showSettings = true
+}
+
+func (a *App) saveSettings() {
+	r := settings.Renderer(a.settingsDraft)
+	if r != settings.RendererGPU {
+		r = settings.RendererCPU
+	}
+	if err := settings.Save(settings.Settings{Renderer: r}); err != nil {
+		a.settingsErr = err.Error()
+		a.showSettings = true
+		return
+	}
+	changed := r != a.renderer
+	a.renderer = r
+	a.applyRendererEnv()
+	a.settingsErr = ""
+	a.showSettings = false
+	if changed {
+		a.showRestart = true
+	}
+}
+
+// applyRendererEnv makes the current process environment match the chosen
+// renderer, so a Relaunch passes it to the child instead of the CPU value
+// the app set for its own startup.
+func (a *App) applyRendererEnv() {
+	settings.Settings{Renderer: a.renderer}.Apply()
+}
+
+// Restart relaunches the app so a renderer change takes effect.
+func (a *App) Restart() {
+	a.applyRendererEnv()
+	a.showRestart = false
+	mygo.App.Relaunch()
+}
 
 // update runs f on the UI thread. Tests run without a window, where f runs
 // directly.
@@ -254,12 +306,11 @@ func (a *App) open(path, password string) {
 }
 
 func friendlyOpenError(err error, format archive.Format) string {
-	if err == archive.ErrUnsupported {
-		name := string(format)
-		if name == "" {
-			name = "未知"
+	if errors.Is(err, archive.ErrUnsupported) {
+		if format == archive.Unknown || format == "" {
+			return "不支持解压此格式。请确认文件是否为有效的压缩包。"
 		}
-		return fmt.Sprintf("暂不支持 %s 格式。目前支持 ZIP、TAR、TAR.GZ/TGZ、GZ、RAR、7Z；TAR.XZ、TAR.ZST 正在加入。", strings.ToUpper(name))
+		return fmt.Sprintf("不支持解压此格式（%s）。目前支持 ZIP、TAR、TAR.GZ/TGZ、GZ、RAR、7Z；TAR.XZ、TAR.ZST 正在加入。", strings.ToUpper(string(format)))
 	}
 	return "无法读取这个压缩包：" + err.Error()
 }
@@ -667,24 +718,13 @@ func (a *App) PickArchive() {
 	}
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:  a.win,
-			Title:   "选择压缩包",
-			Filters: archiveFilters(),
+			Parent: a.win,
+			Title:  "选择压缩包",
 		})
 		if err == nil && len(paths) > 0 {
 			a.Open(paths[0])
 		}
 	}()
-}
-
-func archiveFilters() []mygo.FileFilter {
-	return []mygo.FileFilter{
-		{Name: "压缩包", Extensions: []string{
-			"zip", "zipx", "rar", "7z", "tar", "tgz", "gz", "bz2", "xz",
-			"zst", "lz4", "br", "jar", "apk", "docx", "xlsx", "pptx", "epub",
-		}},
-		{Name: "所有文件", Extensions: []string{"*"}},
-	}
 }
 
 // Reveal opens the extraction folder in the system file manager.

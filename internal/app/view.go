@@ -18,6 +18,7 @@ import (
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/settings"
 )
 
 // View draws the window.
@@ -69,6 +70,8 @@ func (a *App) header(c *ui.Context) {
 		ui.Text(c, "Unmoji").FontSize(13).TextColor(tk.TextTertiary)
 		ui.Box(c).Grow(1)
 		ui.Text(c, "把乱码文件名恢复成它本来的样子").FontSize(12).TextColor(tk.TextTertiary)
+		action.Button(c, "设置", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(a.OpenSettings)
 	})
 }
 
@@ -101,7 +104,9 @@ func (a *App) dropZone(c *ui.Context, height float32) {
 		Dragger:     true,
 		Title:       "拖入压缩包，或点击选择文件",
 		Description: "ZIP · TAR · TAR.GZ · TGZ · GZ · RAR · 7Z（更多格式正在加入）",
-		Accept:      ".zip,.zipx,.rar,.7z,.tar,.tar.gz,.tgz,.tar.xz,.txz,.tar.zst,.tzst,.gz,.bz2,.xz,.zst,.lz4,.br",
+		// No accept filter: some GTK-based desktops (Kylin V10) show an
+		// empty file list when the chooser filters by extension. The app
+		// validates the format after a file is selected.
 		OnFiles: func(files []field.File) {
 			for _, f := range files {
 				if f.Path != "" && archive.IsArchiveExt(f.Path) {
@@ -570,6 +575,44 @@ func (a *App) footer(c *ui.Context) {
 }
 
 func (a *App) modals(c *ui.Context) {
+	if a.showSettings {
+		ok := feedback.Modal(c, &a.showSettings, feedback.ModalProps{
+			Title: "设置", OkText: "保存", CancelText: "取消", Width: 520,
+		}, func() {
+			display.Text(c, "渲染方式", display.TextProps{Strong: true})
+			ui.Box(c).Height(6)
+			choice.RadioGroup(c, choice.RadioGroupProps{Vertical: true, Gap: 8}, func() {
+				choice.Radio(c, &a.settingsDraft, string(settings.RendererCPU), "CPU（推荐，稳定）", choice.RadioProps{})
+				choice.Radio(c, &a.settingsDraft, string(settings.RendererGPU), "GPU（更快，可能花屏）", choice.RadioProps{})
+			})
+			if a.settingsDraft == string(settings.RendererGPU) {
+				ui.Box(c).Height(8)
+				feedback.Alert(c, "GPU 渲染警告", feedback.AlertProps{
+					Type:        feedback.Warning,
+					Description: "部分显卡或驱动可能出现花屏、闪烁或崩溃。保存后需要重启应用才会生效。",
+				})
+			}
+			if a.settingsErr != "" {
+				ui.Box(c).Height(8)
+				feedback.Alert(c, "保存失败", feedback.AlertProps{Type: feedback.Error, Description: a.settingsErr})
+			}
+		})
+		if ok {
+			a.saveSettings()
+		}
+	}
+
+	if a.showRestart {
+		ok := feedback.Modal(c, &a.showRestart, feedback.ModalProps{
+			Title: "需要重启", OkText: "立即重启", CancelText: "稍后", Width: 420,
+		}, func() {
+			display.Text(c, "渲染方式已保存，重启应用后生效。", display.TextProps{Type: display.TextSecondary})
+		})
+		if ok {
+			a.Restart()
+		}
+	}
+
 	if a.showCandidates {
 		feedback.Modal(c, &a.showCandidates, feedback.ModalProps{
 			Title: "选择正确的编码", OkText: "关闭", CancelText: "取消", Width: 620,

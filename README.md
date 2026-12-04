@@ -40,6 +40,12 @@ Linux 原生 UI 需要 GTK 3，`linux.webview` 已设为 `false`，因此打包�
 
 安装 deb/rpm 或运行 `build/linux-amd64/install.sh` 后，系统启动器、任务栏和全局菜单才会稳定显示应用图标。
 
+## 渲染设置
+
+默认使用 CPU 渲染。右上角“设置”里可以切换为 GPU 渲染；GPU 更快，但在部分显卡/驱动上可能花屏、闪烁或崩溃，保存后需要重启应用。
+
+配置保存在系统配置目录的 `unmoji/settings.json`。如果切换 GPU 后无法正常启动，可以用 `MYGO_GPU=0 unmoji` 强制 CPU 启动。
+
 ## 当前支持
 
 | 能力 | 状态 |
