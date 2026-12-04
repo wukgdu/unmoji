@@ -7,17 +7,93 @@
   "out": "build",
   "fileAssociations": [
     {
-      "ext": ["zip", "zipx", "rar", "7z", "tar", "tgz", "gz", "bz2", "xz", "zst", "lz4", "br"],
-      "name": "压缩包",
-      "mimeType": "application/x-unmoji-archive"
+      "ext": [
+        "zip",
+        "zipx"
+      ],
+      "name": "ZIP 压缩包",
+      "mimeType": "application/zip"
+    },
+    {
+      "ext": [
+        "rar"
+      ],
+      "name": "RAR 压缩包",
+      "mimeType": "application/vnd.rar"
+    },
+    {
+      "ext": [
+        "7z"
+      ],
+      "name": "7Z 压缩包",
+      "mimeType": "application/x-7z-compressed"
+    },
+    {
+      "ext": [
+        "tar"
+      ],
+      "name": "TAR 归档",
+      "mimeType": "application/x-tar"
+    },
+    {
+      "ext": [
+        "gz",
+        "tgz"
+      ],
+      "name": "GZIP 压缩文件",
+      "mimeType": "application/gzip"
+    },
+    {
+      "ext": [
+        "bz2",
+        "tbz",
+        "tbz2"
+      ],
+      "name": "BZIP2 压缩文件",
+      "mimeType": "application/x-bzip2"
+    },
+    {
+      "ext": [
+        "xz",
+        "txz"
+      ],
+      "name": "XZ 压缩文件",
+      "mimeType": "application/x-xz"
+    },
+    {
+      "ext": [
+        "zst",
+        "tzst"
+      ],
+      "name": "Zstandard 压缩文件",
+      "mimeType": "application/zstd"
+    },
+    {
+      "ext": [
+        "lz4"
+      ],
+      "name": "LZ4 压缩文件",
+      "mimeType": "application/x-lz4"
+    },
+    {
+      "ext": [
+        "br"
+      ],
+      "name": "Brotli 压缩文件",
+      "mimeType": "application/x-brotli"
     }
   ],
   "linux": {
     "webview": false,
     "maintainer": "wukgdu",
     "comment": "修复压缩包乱码文件名并安全解压",
-    "categories": ["Utility", "Archiving"],
-    "command": ["unmoji"]
+    "categories": [
+      "Utility",
+      "Archiving"
+    ],
+    "command": [
+      "unmoji"
+    ]
   },
   "windows": {
     "displayName": "解乱 Unmoji",
