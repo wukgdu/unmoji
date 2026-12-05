@@ -111,37 +111,38 @@ type App struct {
 
 	mode appMode
 
-	folderSeq           int
-	folderRoot          string
-	folderRecursive     bool
-	folderLoading       bool
-	folderErr           string
-	folderEntries       []folder.Entry
-	folderRows          []folder.Row
-	folderStats         folder.Stats
-	folderChecked       []bool
-	folderSelDirty      bool
-	folderDetection     encoding.Result
-	folderSourceChoice  string
-	folderSourceEnc     encoding.ID
-	folderEntryEnc      map[int]encoding.ID
-	folderEntrySelect   map[int]*string
-	folderConflict      string
-	folderQuery         string
-	folderFilter        int
-	folderTreeMode      bool
-	folderViewRows      []int
-	folderList          ui.ListState
-	folderTreeList      ui.ListState
-	folderTreeCollapsed map[string]bool
-	folderTreeView      []treeRow
-	folderApplying      bool
-	folderUndo          []folder.Rename
-	folderUndoRoot      string
-	showFolderConfirm   bool
-	showFolderReport    bool
-	folderReport        folder.Report
-	folderReportUndo    bool
+	folderSeq             int
+	folderRoot            string
+	folderRecursive       bool
+	folderLoading         bool
+	folderErr             string
+	folderEntries         []folder.Entry
+	folderRows            []folder.Row
+	folderStats           folder.Stats
+	folderChecked         []bool
+	folderSelDirty        bool
+	folderDetection       encoding.Result
+	folderSourceChoice    string
+	folderSourceEnc       encoding.ID
+	folderEntryEnc        map[int]encoding.ID
+	folderEntrySelect     map[int]*string
+	folderConflict        string
+	folderQuery           string
+	folderFilter          int
+	folderTreeMode        bool
+	folderViewRows        []int
+	folderList            ui.ListState
+	folderTreeList        ui.ListState
+	folderTreeCollapsed   map[string]bool
+	folderTreeView        []treeRow
+	folderApplying        bool
+	folderUndo            []folder.Rename
+	folderUndoRoot        string
+	showFolderConfirm     bool
+	showFolderReport      bool
+	showFolderUnsupported bool
+	folderReport          folder.Report
+	folderReportUndo      bool
 
 	candidateDet   *encoding.Result
 	candidateApply func(encoding.ID)
@@ -291,6 +292,10 @@ func (a *App) open(path, password string) {
 		return
 	}
 	if info.IsDir() {
+		if runtime.GOOS != "linux" {
+			a.showFolderUnsupported = true
+			return
+		}
 		a.loadErr = "这是一个文件夹，请选择压缩包文件。"
 		return
 	}
@@ -550,9 +555,6 @@ func (a *App) setDestination(id string) {
 
 // SetMode switches between repairing archives and repairing a folder.
 func (a *App) SetMode(m string) {
-	if m == string(modeFolder) && runtime.GOOS != "linux" {
-		return
-	}
 	if a.extracting || a.folderApplying {
 		return
 	}
@@ -564,6 +566,10 @@ func (a *App) SetMode(m string) {
 
 // PickFolder asks for a folder and scans it for garbled names.
 func (a *App) PickFolder() {
+	if runtime.GOOS != "linux" {
+		a.showFolderUnsupported = true
+		return
+	}
 	if a.win == nil || a.folderApplying {
 		return
 	}
@@ -587,7 +593,8 @@ func (a *App) PickFolder() {
 // across a refresh after applying or undoing.
 func (a *App) ScanFolder(root string, keepUndo bool) {
 	if runtime.GOOS != "linux" {
-		a.folderErr = "文件夹模式目前仅支持 Linux。"
+		a.showFolderUnsupported = true
+		a.folderErr = ""
 		return
 	}
 	if a.folderApplying {

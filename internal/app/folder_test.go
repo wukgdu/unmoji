@@ -251,6 +251,22 @@ func TestWarningFilterShowsOnlyActiveWarnings(t *testing.T) {
 	}
 }
 
+func TestFolderUnsupportedModal(t *testing.T) {
+	a := New()
+	a.showFolderUnsupported = true
+	tt := ui.NewTester(a.View, 1200, 820)
+	if !tt.HasText("文件夹功能目前只支持 Linux") {
+		t.Fatalf("unsupported modal missing; texts: %v", tt.Texts())
+	}
+	if err := tt.Click("知道了"); err != nil {
+		t.Fatalf("close modal: %v", err)
+	}
+	tt.Frame()
+	if a.showFolderUnsupported {
+		t.Fatal("modal did not close")
+	}
+}
+
 func TestFolderModeSwitch(t *testing.T) {
 	a := New()
 	if a.mode != modeArchive {

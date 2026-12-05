@@ -87,7 +87,7 @@ func (a *App) header(c *ui.Context) {
 		toggle := choice.ToggleGroup(c, &mode, choice.ToggleGroupProps{
 			Items: []choice.ToggleItem{
 				{Value: string(modeArchive), Label: "压缩包"},
-				{Value: string(modeFolder), Label: "文件夹", Disabled: runtime.GOOS != "linux"},
+				{Value: string(modeFolder), Label: "文件夹"},
 			},
 			Variant: choice.ToggleSegmented,
 			Size:    theme.Small,
@@ -207,15 +207,25 @@ func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element, highlight bool) {
 // OpenDropped opens the first dropped archive, or scans a dropped folder in
 // folder mode.
 func (a *App) OpenDropped(paths []string) {
-	if a.mode == modeFolder {
-		for _, p := range paths {
-			if p == "" {
-				continue
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			if runtime.GOOS != "linux" {
+				a.showFolderUnsupported = true
+				return
 			}
-			if info, err := os.Stat(p); err == nil && info.IsDir() {
+			if a.mode == modeFolder {
 				a.ScanFolder(p, false)
 				return
 			}
+		}
+	}
+	if a.mode == modeFolder {
+		if runtime.GOOS != "linux" {
+			a.showFolderUnsupported = true
+			return
 		}
 		if len(paths) > 0 {
 			a.folderErr = "请拖入文件夹，或切换到压缩包模式。"
@@ -1199,6 +1209,22 @@ func (a *App) modals(c *ui.Context) {
 				}
 				action.Button(c, "关闭", action.ButtonProps{Variant: action.Primary}).
 					OnClick(func() { a.showFolderReport = false })
+			})
+		})
+	}
+
+	if a.showFolderUnsupported {
+		feedback.Modal(c, &a.showFolderUnsupported, feedback.ModalProps{
+			Title: "文件夹模式暂不支持", NoFooter: true, Width: 460,
+		}, func() {
+			display.Text(c, "文件夹功能目前只支持 Linux。Windows 和 macOS 版本会在后续加入。", display.TextProps{
+				Type: display.TextSecondary,
+			})
+			ui.Box(c).Height(12)
+			ui.Row(c).Justify(ui.End).Children(func() {
+				if action.Button(c, "知道了", action.ButtonProps{Variant: action.Primary}).Clicked() {
+					a.showFolderUnsupported = false
+				}
 			})
 		})
 	}

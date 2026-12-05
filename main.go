@@ -51,6 +51,10 @@ func main() {
 			w.Focus()
 		}
 		for _, arg := range args {
+			if info, err := os.Stat(arg); err == nil && info.IsDir() {
+				a.Open(arg)
+				return
+			}
 			if archive.IsArchiveExt(arg) {
 				a.Open(arg)
 				return
