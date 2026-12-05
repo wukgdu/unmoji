@@ -143,7 +143,7 @@ func (a *App) treeCard(c *ui.Context) {
 			ui.Text(c, "名称").FontSize(11).TextColor(tk.TextTertiary).Grow(1)
 			ui.Text(c, "状态").FontSize(11).TextColor(tk.TextTertiary).Width(56)
 			ui.Text(c, "冲突").FontSize(11).TextColor(tk.TextTertiary).Width(56)
-			ui.Text(c, "大小").FontSize(11).TextColor(tk.TextTertiary).Width(88).TextAlign(ui.End)
+			ui.Text(c, "大小").FontSize(11).TextColor(tk.TextTertiary).Width(88)
 			ui.Text(c, "修改时间").FontSize(11).TextColor(tk.TextTertiary).Width(132)
 			ui.Text(c, "源编码").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 		})
@@ -196,7 +196,7 @@ func (a *App) treeCard(c *ui.Context) {
 					ui.Text(row.Context, fmt.Sprintf("%d 项", n.count)).FontSize(11).TextColor(tk.TextTertiary)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
-					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(88).TextAlign(ui.End)
+					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(88)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(132)
 					ui.Text(row.Context, "—").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 				} else {
@@ -207,13 +207,15 @@ func (a *App) treeCard(c *ui.Context) {
 					} else {
 						ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					}
-					ui.Text(row.Context, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).Width(88).TextAlign(ui.End).SingleLine()
+					ui.Text(row.Context, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).Width(88).SingleLine()
 					ts := "—"
 					if !r.Entry.ModTime.IsZero() {
 						ts = r.Entry.ModTime.Format("2006-01-02 15:04")
 					}
 					ui.Text(row.Context, ts).FontSize(12).TextColor(tk.TextTertiary).Width(132).SingleLine()
-					a.entrySourceSelect(row.Context, n.idx, r, 118)
+					ui.Box(row.Context).Width(140).Children(func() {
+						a.entrySourceSelect(row.Context, n.idx, r, 118)
+					})
 				}
 			})
 		})

@@ -101,7 +101,9 @@ func (a *App) folderTreeCard(c *ui.Context) {
 						kind = "链接"
 					}
 					ui.Text(row.Context, kind).FontSize(12).TextColor(tk.TextTertiary).Width(64).SingleLine()
-					a.folderEntrySourceSelect(row.Context, n.idx, r, 118)
+					ui.Box(row.Context).Width(140).Children(func() {
+						a.folderEntrySourceSelect(row.Context, n.idx, r, 118)
+					})
 				}
 			})
 		})

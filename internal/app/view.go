@@ -767,7 +767,7 @@ func (a *App) tableCard(c *ui.Context) {
 			{Title: "冲突", ID: "target", Width: 56, Fixed: true},
 			{Title: "原始名（按字节直读）", ID: "raw"},
 			{Title: "解压后文件名", ID: "fixed"},
-			{Title: "大小", ID: "size", Width: 88, Align: ui.End},
+			{Title: "大小", ID: "size", Width: 88},
 			{Title: "修改时间", ID: "time", Width: 142},
 			{Title: "源编码", ID: "enc", Width: 140},
 		}
@@ -814,7 +814,7 @@ func (a *App) tableCard(c *ui.Context) {
 					t.Tooltip(strings.Join(r.Warnings, "\n"))
 				}
 			case 5:
-				ui.Text(c, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).TextAlign(ui.End).SingleLine()
+				ui.Text(c, sizeLabel(r)).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 			case 6:
 				ts := "—"
 				if !r.Entry.ModTime.IsZero() {
