@@ -724,7 +724,7 @@ func (a *App) filteredFolderRows() []int {
 				continue
 			}
 		case 2:
-			if len(r.Warnings) == 0 && !r.Skip {
+			if len(r.Warnings) == 0 {
 				continue
 			}
 		case 3:
@@ -732,7 +732,7 @@ func (a *App) filteredFolderRows() []int {
 				continue
 			}
 		case 4:
-			if !r.Skip {
+			if r.Selected && !r.Skip {
 				continue
 			}
 		}
@@ -836,7 +836,7 @@ func (a *App) filteredRows() []int {
 				continue
 			}
 		case 2:
-			if len(r.Warnings) == 0 && !r.Skip {
+			if len(r.Warnings) == 0 {
 				continue
 			}
 		case 3:

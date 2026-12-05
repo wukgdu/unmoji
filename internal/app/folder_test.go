@@ -133,6 +133,29 @@ func TestFolderTreeAndFilters(t *testing.T) {
 	if a.folderTreeMode {
 		t.Fatal("flat mode did not turn on")
 	}
+
+	a.folderSetAll(false)
+	a.folderFilter = 2
+	if got := a.filteredFolderRows(); len(got) != 0 {
+		t.Fatalf("warning filter with nothing selected shows %d rows, want none", len(got))
+	}
+	a.folderFilter = 4
+	if got := a.filteredFolderRows(); len(got) != len(a.folderRows) {
+		t.Fatalf("skip filter with nothing selected shows %d of %d rows, want all", len(got), len(a.folderRows))
+	}
+}
+
+func TestFiltersSeparateWarningsFromSkipped(t *testing.T) {
+	a := newLoadedApp(t)
+	a.setAll(false)
+	a.filter = 2
+	if got := a.filteredRows(); len(got) != 0 {
+		t.Fatalf("archive warning filter with nothing selected shows %d rows, want none", len(got))
+	}
+	a.filter = 4
+	if got := a.filteredRows(); len(got) != len(a.rows) {
+		t.Fatalf("archive skip filter with nothing selected shows %d of %d rows, want all", len(got), len(a.rows))
+	}
 }
 
 func TestFolderModeSwitch(t *testing.T) {
