@@ -84,7 +84,7 @@ func (a *App) header(c *ui.Context) {
 		ui.Text(c, "解乱").FontSize(18).FontWeight(600).TextColor(tk.Text)
 		ui.Text(c, "Unmoji").FontSize(13).TextColor(tk.TextTertiary)
 		mode := []string{string(a.mode)}
-		choice.ToggleGroup(c, &mode, choice.ToggleGroupProps{
+		toggle := choice.ToggleGroup(c, &mode, choice.ToggleGroupProps{
 			Items: []choice.ToggleItem{
 				{Value: string(modeArchive), Label: "压缩包"},
 				{Value: string(modeFolder), Label: "文件夹", Disabled: runtime.GOOS != "linux"},
@@ -92,6 +92,9 @@ func (a *App) header(c *ui.Context) {
 			Variant: choice.ToggleSegmented,
 			Size:    theme.Small,
 		})
+		// The component aligns itself to the start; the header centers its
+		// title, icon and buttons.
+		toggle.AlignSelf(ui.Center)
 		if len(mode) > 0 && mode[0] != string(a.mode) {
 			a.SetMode(mode[0])
 		}
@@ -374,7 +377,6 @@ func (a *App) folderEncodingCard(c *ui.Context) {
 
 func (a *App) folderToolbar(c *ui.Context) {
 	a.folderViewRows = a.filteredFolderRows()
-	tk := theme.TokensOf(c)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
 			field.SearchBar(c, &a.folderQuery, field.SearchBarProps{
@@ -407,9 +409,6 @@ func (a *App) folderToolbar(c *ui.Context) {
 			OnClick(func() { a.folderSetAll(true) })
 		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(func() { a.folderSetAll(false) })
-		ui.Text(c, fmt.Sprintf("已选 %d/%d · 修复 %d · 跳过 %d",
-			a.folderStats.Selected, len(a.folderRows), a.folderStats.Changed, a.folderStats.Skipped)).
-			FontSize(12).TextColor(tk.TextTertiary)
 	})
 }
 
@@ -560,7 +559,7 @@ func (a *App) fileCard(c *ui.Context) {
 					Variant: display.TagBorderless, Color: display.TagWarning, Size: theme.Small,
 				})
 			}
-			action.Button(c, "更换", action.ButtonProps{Variant: action.Text, Size: theme.Small}).OnClick(a.PickArchive)
+			action.Button(c, "更换压缩包", action.ButtonProps{Variant: action.Text, Size: theme.Small}).OnClick(a.PickArchive)
 		})
 		if a.loadErr != "" {
 			ui.Box(c).Margin(8, 0, 0, 0).Children(func() {
@@ -719,7 +718,6 @@ func destOptions() []field.SelectOption {
 
 func (a *App) toolbar(c *ui.Context) {
 	a.viewRows = a.filteredRows()
-	tk := theme.TokensOf(c)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
 			field.SearchBar(c, &a.query, field.SearchBarProps{
@@ -752,8 +750,6 @@ func (a *App) toolbar(c *ui.Context) {
 			OnClick(func() { a.setAll(true) })
 		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(func() { a.setAll(false) })
-		ui.Text(c, fmt.Sprintf("已选 %d/%d · %s", a.stats.Selected, len(a.rows), humanBytes(a.stats.Bytes))).
-			FontSize(12).TextColor(tk.TextTertiary)
 	})
 }
 
