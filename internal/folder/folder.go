@@ -393,6 +393,7 @@ var bridgeCodecs = []encoding.ID{
 	encoding.CP850,
 	encoding.CP1252,
 	encoding.ISO88591,
+	encoding.GBK, // CP936: Chinese Windows ANSI
 }
 
 func encodeBridge(name string, bridge encoding.ID) ([]byte, bool) {

@@ -332,6 +332,65 @@ func TestRepairsCP437Mojibake(t *testing.T) {
 	}
 }
 
+func TestRepairsCP936Mojibake(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("folder mode is Linux-only")
+	}
+	root := t.TempDir()
+	cp936 := func(s string) string {
+		raw, ok := encoding.Encode(s, encoding.ShiftJIS)
+		if !ok {
+			t.Fatalf("encode %q as Shift_JIS", s)
+		}
+		m, ok := encoding.Decode(raw, encoding.GBK)
+		if !ok {
+			t.Fatalf("decode %q as GBK", s)
+		}
+		return m
+	}
+	dir := cp936("画像")
+	file := cp936("報告書.txt")
+	sub := cp936("表紙.jpg")
+	if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, dir, file), "hello")
+	writeFile(t, filepath.Join(root, dir, sub), "image")
+	writeFile(t, filepath.Join(root, "normal.txt"), "plain")
+
+	entries, err := Scan(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	det := Detect(entries)
+	if det.Best != encoding.ShiftJIS {
+		t.Fatalf("detected %s, want Shift_JIS; reason %s", det.Best, det.Reason)
+	}
+	if !strings.Contains(det.Reason, "GBK") {
+		t.Fatalf("reason = %q, want the GBK bridge", det.Reason)
+	}
+	rows, stats := Build(root, entries, Options{Source: det.Best, Conflict: KeepBoth})
+	if stats.Changed != 3 {
+		t.Fatalf("stats = %+v, want three changed names", stats)
+	}
+	rep, err := Apply(root, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Renamed != 3 {
+		t.Fatalf("renamed %d, want 3", rep.Renamed)
+	}
+	if got := readFile(t, filepath.Join(root, "画像", "報告書.txt")); got != "hello" {
+		t.Fatalf("content = %q", got)
+	}
+	if got := readFile(t, filepath.Join(root, "画像", "表紙.jpg")); got != "image" {
+		t.Fatalf("nested content = %q", got)
+	}
+	if got := readFile(t, filepath.Join(root, "normal.txt")); got != "plain" {
+		t.Fatalf("untouched content = %q", got)
+	}
+}
+
 func TestDetectKeepsUTF8OnlyFolder(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "报告.txt"), "u")
