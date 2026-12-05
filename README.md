@@ -4,7 +4,8 @@
 
 把压缩包或文件夹里因编码错误而乱码的文件名，先预览、再安全地解压或原地重命名，同时保留文件原有属性。
 
-![解乱 Unmoji 主界面：自动检测源编码并预览修复后的文件名](docs/screenshots/unmoji.png)
+![解乱 Unmoji：压缩包](docs/screenshots/unmoji_x.png)
+![解乱 Unmoji：文件夹](docs/screenshots/unmoji_folder.png)
 
 - Go 1.27+
 - MyGo 原生 UI（无 WebView）
