@@ -739,7 +739,7 @@ func (a *App) tableCard(c *ui.Context) {
 		cols := []ui.TableColumn{
 			{Title: "", ID: "check", Width: 36, Fixed: true},
 			{Title: "状态", ID: "status", Width: 56, Fixed: true},
-			{Title: "目标", ID: "target", Width: 56, Fixed: true},
+			{Title: "冲突", ID: "target", Width: 56, Fixed: true},
 			{Title: "原始名（按字节直读）", ID: "raw"},
 			{Title: "解压后文件名", ID: "fixed"},
 			{Title: "大小", ID: "size", Width: 88, Align: ui.End},
@@ -759,7 +759,7 @@ func (a *App) tableCard(c *ui.Context) {
 			case 2:
 				if a.destChecked == a.destPath && a.destExists[idx] && !r.Skip {
 					ui.Text(c, "已存在").FontSize(12).TextColor(tk.Warning).SingleLine().
-						Tooltip("目标目录中已有同名文件或目录")
+						Tooltip("目标目录中已有同名文件")
 				} else {
 					ui.Text(c, "—").FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 				}
