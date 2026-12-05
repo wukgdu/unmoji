@@ -726,13 +726,39 @@ func (a *App) PickArchive() {
 	}
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent: a.win,
-			Title:  "选择压缩包",
+			Parent:  a.win,
+			Title:   "选择压缩包",
+			Filters: archiveFilters(),
 		})
 		if err == nil && len(paths) > 0 {
 			a.Open(paths[0])
 		}
 	}()
+}
+
+func archiveFilters() []mygo.FileFilter {
+	return []mygo.FileFilter{
+		{
+			Name: "压缩包",
+			Extensions: []string{
+				"zip", "zipx", "rar", "7z", "tar", "tgz", "gz", "bz2", "tbz",
+				"tbz2", "xz", "txz", "zst", "tzst", "lz4", "br", "jar", "apk",
+				"docx", "xlsx", "pptx", "epub",
+			},
+			MIMETypes: []string{
+				"application/zip", "application/x-zip-compressed",
+				"application/vnd.rar", "application/x-rar", "application/x-rar-compressed",
+				"application/x-7z-compressed",
+				"application/x-tar", "application/x-compressed-tar",
+				"application/gzip", "application/x-gzip",
+				"application/x-bzip2", "application/x-bzip",
+				"application/x-xz",
+				"application/zstd", "application/x-zstd",
+				"application/x-lz4", "application/x-brotli",
+			},
+		},
+		{Name: "所有文件", Extensions: []string{"*"}},
+	}
 }
 
 // Reveal opens the extraction folder in the system file manager.

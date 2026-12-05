@@ -2,10 +2,13 @@ package app
 
 import (
 	"fmt"
+	"mime"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/action"
 	"github.com/lobehub/lobe-mygo/pkg/choice"
@@ -103,25 +106,86 @@ func (a *App) welcome(c *ui.Context) {
 }
 
 func (a *App) dropZone(c *ui.Context, height float32) {
-	field.Upload(c, field.UploadProps{
+	zone := field.Upload(c, field.UploadProps{
 		Dragger:     true,
 		Title:       "拖入压缩包，或点击选择文件",
 		Description: "ZIP · TAR · TAR.GZ · TGZ · GZ · RAR · 7Z（更多格式正在加入）",
-		// No accept filter: some GTK-based desktops (Kylin V10) show an
-		// empty file list when the chooser filters by extension. The app
-		// validates the format after a file is selected.
-		OnFiles: func(files []field.File) {
-			for _, f := range files {
-				if f.Path != "" && archive.IsArchiveExt(f.Path) {
-					a.Open(f.Path)
-					return
+		// The picker offers standard MIME types, extensions and an "all
+		// files" fallback, which some GTK/portal choosers need (Kylin V10).
+		// Drag and drop still accepts any file.
+		Picker: func(opts field.PickOptions) ([]field.File, error) {
+			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+				Parent:    a.win,
+				Title:     "选择压缩包",
+				Filters:   archiveFilters(),
+				Multiple:  opts.Multiple,
+				Directory: opts.Directory,
+			})
+			if err != nil || len(paths) == 0 {
+				return nil, err
+			}
+			files := make([]field.File, len(paths))
+			for i, p := range paths {
+				var size int64
+				if info, err := os.Stat(p); err == nil {
+					size = info.Size()
+				}
+				files[i] = field.File{
+					Name: filepath.Base(p),
+					Path: p,
+					Size: size,
+					Type: mime.TypeByExtension(filepath.Ext(p)),
 				}
 			}
-			if len(files) > 0 && files[0].Path != "" {
-				a.Open(files[0].Path)
-			}
+			return files, nil
 		},
-	}, nil).Height(height).FillWidth()
+		OnFiles: func(files []field.File) {
+			paths := make([]string, len(files))
+			for i, f := range files {
+				paths[i] = f.Path
+			}
+			a.openDropped(paths)
+		},
+	}, nil)
+	a.acceptDroppedFiles(c, zone)
+	zone.Height(height).FillWidth()
+}
+
+// acceptDroppedFiles takes files dropped from any file manager. MyGo's
+// DroppedFiles path accepts copy only, but Peony on Kylin V10 advertises
+// move alone, so it used to show a no-drop cursor over Unmoji.
+func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element) {
+	opts := transfer.DropOptions{
+		Formats:    []transfer.Format{transfer.FileList, transfer.URIList},
+		Operations: transfer.Copy | transfer.Move,
+	}
+	if _, over := ui.DataDragOver(e, opts); over {
+		tk := theme.TokensOf(c)
+		e.Border(2, tk.TextTertiary).BorderStyle(ui.BorderDashed).Background(tk.FillTertiary)
+	}
+	drop, ok := ui.DropData(e, opts)
+	if !ok {
+		return
+	}
+	paths, err := drop.Data.Files()
+	if err != nil {
+		return
+	}
+	a.openDropped(paths)
+}
+
+// openDropped opens the first dropped archive, or the first file so the
+// format check can explain why it cannot be read.
+func (a *App) openDropped(paths []string) {
+	for _, p := range paths {
+		if p != "" && archive.IsArchiveExt(p) {
+			a.Open(p)
+			return
+		}
+	}
+	if len(paths) > 0 && paths[0] != "" {
+		a.Open(paths[0])
+	}
 }
 
 func (a *App) fileCard(c *ui.Context) {
