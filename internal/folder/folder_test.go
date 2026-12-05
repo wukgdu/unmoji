@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -267,6 +268,66 @@ func TestLocalFolderFixture(t *testing.T) {
 		t.Fatalf("nested content = %q", got)
 	}
 	if got := readFile(t, filepath.Join(root, "normal.txt")); got != "plain\n" {
+		t.Fatalf("untouched content = %q", got)
+	}
+}
+
+func TestRepairsCP437Mojibake(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("folder mode is Linux-only")
+	}
+	root := t.TempDir()
+	mojibake := func(s string) string {
+		raw, ok := encoding.Encode(s, encoding.GBK)
+		if !ok {
+			t.Fatalf("encode %q as GBK", s)
+		}
+		m, ok := encoding.Decode(raw, encoding.CP437)
+		if !ok {
+			t.Fatalf("decode %q as CP437", s)
+		}
+		return m
+	}
+	dir := mojibake("项目")
+	file := mojibake("报告.txt")
+	sub := mojibake("图片")
+	pic := mojibake("封面.jpg")
+	if err := os.MkdirAll(filepath.Join(root, dir, sub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, dir, file), "hello")
+	writeFile(t, filepath.Join(root, dir, sub, pic), "image")
+	writeFile(t, filepath.Join(root, "normal.txt"), "plain")
+
+	entries, err := Scan(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	det := Detect(entries)
+	if det.Best != encoding.GB18030 && det.Best != encoding.GBK && det.Best != encoding.GB2312 {
+		t.Fatalf("detected %s, want a Chinese encoding; reason %s", det.Best, det.Reason)
+	}
+	if !strings.Contains(det.Reason, "CP437") {
+		t.Fatalf("reason = %q, want the CP437 bridge", det.Reason)
+	}
+	rows, stats := Build(root, entries, Options{Source: det.Best, Conflict: KeepBoth})
+	if stats.Changed != 4 {
+		t.Fatalf("stats = %+v, want four changed names", stats)
+	}
+	rep, err := Apply(root, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Renamed != 4 {
+		t.Fatalf("renamed %d, want 4", rep.Renamed)
+	}
+	if got := readFile(t, filepath.Join(root, "项目", "报告.txt")); got != "hello" {
+		t.Fatalf("content = %q", got)
+	}
+	if got := readFile(t, filepath.Join(root, "项目", "图片", "封面.jpg")); got != "image" {
+		t.Fatalf("nested content = %q", got)
+	}
+	if got := readFile(t, filepath.Join(root, "normal.txt")); got != "plain" {
 		t.Fatalf("untouched content = %q", got)
 	}
 }

@@ -183,6 +183,9 @@ func Detect(entries []Entry) encoding.Result {
 	if len(invalid) > 0 {
 		return encoding.Detect(invalid)
 	}
+	if bridged, ok := detectBridge(nonASCII); ok {
+		return bridged
+	}
 	legacy := encoding.DetectLegacy(nonASCII)
 	utf8Score := 0.0
 	for _, b := range nonASCII {
@@ -347,22 +350,125 @@ func decode(raw string, source, override encoding.ID) (name, naive string, warni
 		src = encoding.UTF8
 	}
 	naive = strings.ToValidUTF8(raw, "\uFFFD")
-	// A name that is already valid UTF-8 is taken as correct unless the user
-	// explicitly chose an encoding for this row, or the legacy decoding looks
-	// clearly more like a real file name. Otherwise one legacy name in a
-	// mixed folder would make the global choice mangle every UTF-8 name.
-	if !explicit && src != encoding.UTF8 && utf8.ValidString(raw) {
-		utf8Score, _ := encoding.Score([]byte(raw), encoding.UTF8)
-		legacyScore, legacyOK := encoding.Score([]byte(raw), src)
-		if !legacyOK || legacyScore < utf8Score+0.15 {
-			return raw, raw, nil
+	if utf8.ValidString(raw) {
+		// Some extractors decode CP437 or CP1252 ZIP names to Unicode and
+		// write valid UTF-8 mojibake. Re-encode the Unicode name with the
+		// bridge encoding to get the original bytes back.
+		if decoded, _, ok := bridgeDecode(raw, src); ok {
+			return decoded, naive, nil
 		}
+		if explicit {
+			decoded, ok := encoding.Decode([]byte(raw), src)
+			if !ok {
+				warnings = append(warnings, "当前编码无法完整解码此文件名")
+			}
+			return decoded, naive, warnings
+		}
+		// A name that is already valid UTF-8 is taken as correct unless the
+		// legacy decoding looks clearly more like a real file name. Some GBK
+		// or Shift_JIS byte sequences are valid UTF-8 by accident.
+		if src != encoding.UTF8 {
+			utf8Score, _ := encoding.Score([]byte(raw), encoding.UTF8)
+			legacyScore, legacyOK := encoding.Score([]byte(raw), src)
+			if legacyOK && legacyScore > utf8Score+0.15 {
+				decoded, ok := encoding.Decode([]byte(raw), src)
+				if ok {
+					return decoded, naive, nil
+				}
+			}
+		}
+		return raw, naive, nil
 	}
 	decoded, ok := encoding.Decode([]byte(raw), src)
 	if !ok {
 		warnings = append(warnings, "当前编码无法完整解码此文件名")
 	}
 	return decoded, naive, warnings
+}
+
+// bridgeCodecs are the encodings some extractors use when they turn a legacy
+// ZIP name into Unicode. Ark, for example, turns GBK names into CP437 text.
+var bridgeCodecs = []encoding.ID{
+	encoding.CP437,
+	encoding.CP850,
+	encoding.CP1252,
+	encoding.ISO88591,
+}
+
+func encodeBridge(name string, bridge encoding.ID) ([]byte, bool) {
+	b, ok := encoding.Encode(name, bridge)
+	if !ok || len(b) == 0 {
+		return nil, false
+	}
+	back, ok := encoding.Decode(b, bridge)
+	if !ok || back != name {
+		return nil, false
+	}
+	return b, true
+}
+
+// bridgeDecode turns a valid UTF-8 mojibake name back into the bytes a tool
+// like Ark started from, then decodes those bytes with source. It only
+// accepts a result that scores clearly better than the UTF-8 name.
+func bridgeDecode(name string, source encoding.ID) (string, encoding.ID, bool) {
+	if source == "" || source == encoding.Auto {
+		source = encoding.UTF8
+	}
+	utf8Score, _ := encoding.Score([]byte(name), encoding.UTF8)
+	bestScore := utf8Score + 0.15
+	var bestName string
+	var bestBridge encoding.ID
+	for _, bridge := range bridgeCodecs {
+		raw, ok := encodeBridge(name, bridge)
+		if !ok {
+			continue
+		}
+		score, ok := encoding.Score(raw, source)
+		if !ok || score <= bestScore {
+			continue
+		}
+		decoded, ok := encoding.Decode(raw, source)
+		if !ok {
+			continue
+		}
+		bestScore, bestName, bestBridge = score, decoded, bridge
+	}
+	return bestName, bestBridge, bestName != ""
+}
+
+// detectBridge looks for a bridge encoding when every name is valid UTF-8.
+func detectBridge(names [][]byte) (encoding.Result, bool) {
+	utf8Total := 0.0
+	for _, b := range names {
+		q, _ := encoding.Score(b, encoding.UTF8)
+		utf8Total += q
+	}
+	utf8Avg := utf8Total / float64(len(names))
+	bestScore := utf8Avg + 0.15
+	var best encoding.Result
+	found := false
+	for _, bridge := range bridgeCodecs {
+		var bridged [][]byte
+		for _, b := range names {
+			raw, ok := encodeBridge(string(b), bridge)
+			if !ok {
+				continue
+			}
+			bridged = append(bridged, raw)
+		}
+		if len(bridged) == 0 {
+			continue
+		}
+		res := encoding.DetectLegacy(bridged)
+		if len(res.Candidates) == 0 || res.Candidates[0].Score <= bestScore {
+			continue
+		}
+		bestScore = res.Candidates[0].Score
+		res.Reason = "文件名看起来是按 " + encoding.Label(bridge) + " 错误解码后的 Unicode；还原字节后按 " + encoding.Label(res.Best) + " 解码"
+		best = res
+		found = true
+	}
+	return best, found
 }
 
 func joinRel(dir, name string) string {
