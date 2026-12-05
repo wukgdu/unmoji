@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,7 +17,16 @@ import (
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/folder"
 	"unmoji/internal/settings"
+)
+
+// appMode picks what the window repairs.
+type appMode string
+
+const (
+	modeArchive appMode = "archive"
+	modeFolder  appMode = "folder"
 )
 
 // App is the single window's state. The view reads it on the main thread;
@@ -96,6 +106,38 @@ type App struct {
 	report     *extract.Report
 	showReport bool
 
+	mode appMode
+
+	folderSeq          int
+	folderRoot         string
+	folderRecursive    bool
+	folderLoading      bool
+	folderErr          string
+	folderEntries      []folder.Entry
+	folderRows         []folder.Row
+	folderStats        folder.Stats
+	folderChecked      []bool
+	folderSelDirty     bool
+	folderDetection    encoding.Result
+	folderSourceChoice string
+	folderSourceEnc    encoding.ID
+	folderEntryEnc     map[int]encoding.ID
+	folderEntrySelect  map[int]*string
+	folderConflict     string
+	folderQuery        string
+	folderViewRows     []int
+	folderList         ui.ListState
+	folderApplying     bool
+	folderUndo         []folder.Rename
+	folderUndoRoot     string
+	showFolderConfirm  bool
+	showFolderReport   bool
+	folderReport       folder.Report
+	folderReportUndo   bool
+
+	candidateDet   *encoding.Result
+	candidateApply func(encoding.ID)
+
 	renderer      settings.Renderer
 	showSettings  bool
 	settingsDraft string
@@ -119,6 +161,14 @@ func New() *App {
 		entrySelect:   map[int]*string{},
 		treeCollapsed: map[string]bool{},
 		renderer:      settings.RendererCPU,
+
+		mode:               modeArchive,
+		folderRecursive:    true,
+		folderSourceChoice: string(encoding.Auto),
+		folderSourceEnc:    encoding.UTF8,
+		folderEntryEnc:     map[int]encoding.ID{},
+		folderEntrySelect:  map[int]*string{},
+		folderConflict:     "rename",
 	}
 }
 
@@ -484,6 +534,242 @@ func isASCII(b []byte) bool {
 func (a *App) setDestination(id string) {
 	a.destEnc = id
 	a.rebuild()
+}
+
+// SetMode switches between repairing archives and repairing a folder.
+func (a *App) SetMode(m string) {
+	if m == string(modeFolder) && runtime.GOOS != "linux" {
+		return
+	}
+	if a.extracting || a.folderApplying {
+		return
+	}
+	switch appMode(m) {
+	case modeArchive, modeFolder:
+		a.mode = appMode(m)
+	}
+}
+
+// PickFolder asks for a folder and scans it for garbled names.
+func (a *App) PickFolder() {
+	if a.win == nil || a.folderApplying {
+		return
+	}
+	start := a.folderRoot
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      a.win,
+			Title:       "选择要修复的文件夹",
+			DefaultPath: start,
+			Directory:   true,
+			ButtonLabel: "选择",
+		})
+		if err == nil && len(paths) > 0 {
+			root := paths[0]
+			a.update(func() { a.ScanFolder(root, false) })
+		}
+	}()
+}
+
+// ScanFolder lists root and plans repairs. keepUndo keeps the undo record
+// across a refresh after applying or undoing.
+func (a *App) ScanFolder(root string, keepUndo bool) {
+	if runtime.GOOS != "linux" {
+		a.folderErr = "文件夹模式目前仅支持 Linux。"
+		return
+	}
+	if a.folderApplying {
+		return
+	}
+	root = filepath.Clean(root)
+	a.folderSeq++
+	seq := a.folderSeq
+	a.folderRoot = root
+	a.folderLoading = true
+	a.folderErr = ""
+	if !keepUndo {
+		a.folderUndo = nil
+		a.folderUndoRoot = ""
+	}
+	recursive := a.folderRecursive
+	go func() {
+		entries, err := folder.Scan(root, recursive)
+		if err != nil {
+			a.update(func() {
+				if seq != a.folderSeq {
+					return
+				}
+				a.folderLoading = false
+				a.folderErr = err.Error()
+			})
+			return
+		}
+		det := folder.Detect(entries)
+		a.update(func() {
+			if seq != a.folderSeq {
+				return
+			}
+			a.folderEntries = entries
+			a.folderDetection = det
+			a.folderSourceChoice = string(encoding.Auto)
+			a.folderSourceEnc = det.Best
+			if det.ASCIIOnly || a.folderSourceEnc == "" {
+				a.folderSourceEnc = encoding.UTF8
+			}
+			a.folderEntryEnc = map[int]encoding.ID{}
+			a.folderEntrySelect = map[int]*string{}
+			a.folderChecked = make([]bool, len(entries))
+			for i := range a.folderChecked {
+				a.folderChecked[i] = true
+			}
+			a.folderLoading = false
+			a.folderErr = ""
+			a.rebuildFolder()
+		})
+	}()
+}
+
+// setFolderRecursive rescans the current folder with or without subfolders.
+func (a *App) setFolderRecursive(v bool) {
+	a.folderRecursive = v
+	if a.folderRoot != "" {
+		a.ScanFolder(a.folderRoot, true)
+	}
+}
+
+func (a *App) rebuildFolder() {
+	policy := folder.KeepBoth
+	if a.folderConflict == "skip" {
+		policy = folder.SkipExisting
+	}
+	rows, stats := folder.Build(a.folderRoot, a.folderEntries, folder.Options{
+		Source:        a.folderSourceEnc,
+		EntryEncoding: a.folderEntryEnc,
+		Selected:      a.folderChecked,
+		Conflict:      policy,
+	})
+	a.folderRows = rows
+	a.folderStats = stats
+}
+
+func (a *App) setFolderSourceChoice(id string) {
+	a.folderSourceChoice = id
+	if id == string(encoding.Auto) {
+		a.folderSourceEnc = a.folderDetection.Best
+		if a.folderDetection.ASCIIOnly || a.folderSourceEnc == "" {
+			a.folderSourceEnc = encoding.UTF8
+		}
+	} else {
+		a.folderSourceEnc = encoding.ID(id)
+	}
+	a.rebuildFolder()
+}
+
+func (a *App) setFolderEntryEncoding(idx int, id encoding.ID) {
+	if id == "" || id == encoding.Global || id == encoding.Auto {
+		delete(a.folderEntryEnc, idx)
+	} else {
+		a.folderEntryEnc[idx] = id
+	}
+	a.rebuildFolder()
+}
+
+func (a *App) folderEntrySelectValue(idx int, row folder.Row) *string {
+	if p := a.folderEntrySelect[idx]; p != nil {
+		return p
+	}
+	v := ""
+	if row.Override != "" && row.Override != encoding.Global && row.Override != encoding.Auto {
+		v = string(row.Override)
+	}
+	p := &v
+	a.folderEntrySelect[idx] = p
+	return p
+}
+
+func (a *App) folderSetAll(selected bool) {
+	for i := range a.folderChecked {
+		a.folderChecked[i] = selected
+	}
+	a.rebuildFolder()
+}
+
+func (a *App) filteredFolderRows() []int {
+	q := strings.ToLower(strings.TrimSpace(a.folderQuery))
+	out := make([]int, 0, len(a.folderRows))
+	for i, r := range a.folderRows {
+		if q != "" {
+			cur := strings.ToLower(strings.ToValidUTF8(r.Entry.Rel, "\uFFFD"))
+			outName := strings.ToLower(r.Output)
+			if !strings.Contains(cur, q) && !strings.Contains(outName, q) {
+				continue
+			}
+		}
+		out = append(out, i)
+	}
+	return out
+}
+
+func (a *App) beginFolderRename() {
+	if a.folderRoot == "" || a.folderApplying || a.folderLoading {
+		return
+	}
+	if a.folderStats.Selected == 0 || a.folderStats.Changed == 0 {
+		return
+	}
+	a.showFolderConfirm = true
+}
+
+func (a *App) startFolderRename() {
+	if a.folderRoot == "" || a.folderApplying {
+		return
+	}
+	a.showFolderConfirm = false
+	a.folderApplying = true
+	root, rows := a.folderRoot, a.folderRows
+	go func() {
+		rep, _ := folder.Apply(root, rows)
+		a.update(func() {
+			a.folderApplying = false
+			a.folderUndo = rep.Renames
+			a.folderUndoRoot = root
+			a.folderReport = rep
+			a.folderReportUndo = false
+			a.showFolderReport = true
+			a.ScanFolder(root, true)
+		})
+	}()
+}
+
+func (a *App) undoFolderRename() {
+	if len(a.folderUndo) == 0 || a.folderApplying {
+		return
+	}
+	a.showFolderReport = false
+	a.folderApplying = true
+	root, renames := a.folderUndoRoot, a.folderUndo
+	go func() {
+		rep, err := folder.Undo(renames)
+		a.update(func() {
+			a.folderApplying = false
+			if err == nil {
+				a.folderUndo = nil
+				a.folderUndoRoot = ""
+			}
+			a.folderReport = rep
+			a.folderReportUndo = true
+			a.showFolderReport = true
+			a.ScanFolder(root, true)
+		})
+	}()
+}
+
+// OpenCandidates shows the encoding candidates for det and applies the
+// chosen one through apply.
+func (a *App) OpenCandidates(det *encoding.Result, apply func(encoding.ID)) {
+	a.candidateDet = det
+	a.candidateApply = apply
+	a.showCandidates = true
 }
 
 func (a *App) hasEncrypted() bool {

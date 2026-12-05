@@ -69,7 +69,32 @@ func Detect(names [][]byte) Result {
 			}},
 		}
 	}
+	return rank(nonASCII)
+}
 
+// DetectLegacy ranks the legacy codecs without the ASCII and UTF-8 fast
+// paths. Callers that may hold names which are valid UTF-8 by accident, such
+// as GBK bytes in a folder, compare this result with the UTF-8 score.
+func DetectLegacy(names [][]byte) Result {
+	var nonASCII [][]byte
+	for _, n := range names {
+		if len(n) == 0 {
+			continue
+		}
+		for _, b := range n {
+			if b >= 0x80 {
+				nonASCII = append(nonASCII, n)
+				break
+			}
+		}
+	}
+	if len(nonASCII) == 0 {
+		return Result{Best: UTF8, Confidence: 1, ASCIIOnly: true, Reason: "文件名只包含 ASCII 字符"}
+	}
+	return rank(nonASCII)
+}
+
+func rank(nonASCII [][]byte) Result {
 	var candidates []Candidate
 	for _, c := range Codecs() {
 		switch c.ID {
@@ -154,6 +179,13 @@ func evaluate(c Codec, names [][]byte) (float64, []string) {
 		score -= 0.02
 	}
 	return clamp(score, 0, 1), samples
+}
+
+// Score reports how much raw, decoded as id, looks like a real file name,
+// and whether decoding round-trips back to the same bytes.
+func Score(raw []byte, id ID) (float64, bool) {
+	s, ok := Decode(raw, id)
+	return quality(s, id), ok
 }
 
 func quality(s string, id ID) float64 {

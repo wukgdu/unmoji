@@ -5,7 +5,9 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -22,6 +24,7 @@ import (
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/folder"
 	"unmoji/internal/settings"
 )
 
@@ -37,6 +40,8 @@ func (a *App) View(c *ui.Context) {
 			switch {
 			case a.showReport && a.report != nil:
 				a.reportView(c)
+			case a.mode == modeFolder:
+				a.folderView(c)
 			case a.ar == nil:
 				a.welcome(c)
 			default:
@@ -53,6 +58,10 @@ func (a *App) View(c *ui.Context) {
 		if a.selDirty {
 			a.selDirty = false
 			a.rebuild()
+		}
+		if a.folderSelDirty {
+			a.folderSelDirty = false
+			a.rebuildFolder()
 		}
 		a.footer(c)
 	})
@@ -74,6 +83,18 @@ func (a *App) header(c *ui.Context) {
 		}
 		ui.Text(c, "解乱").FontSize(18).FontWeight(600).TextColor(tk.Text)
 		ui.Text(c, "Unmoji").FontSize(13).TextColor(tk.TextTertiary)
+		mode := []string{string(a.mode)}
+		choice.ToggleGroup(c, &mode, choice.ToggleGroupProps{
+			Items: []choice.ToggleItem{
+				{Value: string(modeArchive), Label: "压缩包"},
+				{Value: string(modeFolder), Label: "文件夹", Disabled: runtime.GOOS != "linux"},
+			},
+			Variant: choice.ToggleSegmented,
+			Size:    theme.Small,
+		})
+		if len(mode) > 0 && mode[0] != string(a.mode) {
+			a.SetMode(mode[0])
+		}
 		ui.Box(c).Grow(1)
 		ui.Text(c, "把乱码文件名恢复成它本来的样子").FontSize(12).TextColor(tk.TextTertiary)
 		action.Button(c, "设置", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
@@ -180,9 +201,24 @@ func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element, highlight bool) {
 	a.OpenDropped(paths)
 }
 
-// OpenDropped opens the first dropped archive, or the first file so the
-// format check can explain why it cannot be read.
+// OpenDropped opens the first dropped archive, or scans a dropped folder in
+// folder mode.
 func (a *App) OpenDropped(paths []string) {
+	if a.mode == modeFolder {
+		for _, p := range paths {
+			if p == "" {
+				continue
+			}
+			if info, err := os.Stat(p); err == nil && info.IsDir() {
+				a.ScanFolder(p, false)
+				return
+			}
+		}
+		if len(paths) > 0 {
+			a.folderErr = "请拖入文件夹，或切换到压缩包模式。"
+		}
+		return
+	}
 	for _, p := range paths {
 		if p != "" && archive.IsArchiveExt(p) {
 			a.Open(p)
@@ -192,6 +228,291 @@ func (a *App) OpenDropped(paths []string) {
 	if len(paths) > 0 && paths[0] != "" {
 		a.Open(paths[0])
 	}
+}
+
+func (a *App) folderView(c *ui.Context) {
+	if runtime.GOOS != "linux" {
+		a.folderWelcome(c, "文件夹模式目前仅支持 Linux。")
+		return
+	}
+	if a.folderRoot == "" {
+		a.folderWelcome(c, "")
+		return
+	}
+	a.folderCard(c)
+	if a.folderLoading || a.folderErr != "" {
+		return
+	}
+	if len(a.folderEntries) == 0 {
+		display.Empty(c, display.EmptyProps{
+			Icon:        lucide.FolderOpen(),
+			Title:       "这个文件夹是空的",
+			Description: "选择另一个文件夹，或把要修复的文件夹拖进来。",
+		})
+		return
+	}
+	a.folderEncodingCard(c)
+	a.folderToolbar(c)
+	a.folderTable(c)
+}
+
+func (a *App) folderWelcome(c *ui.Context, note string) {
+	tk := theme.TokensOf(c)
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Center().Gap(14).Children(func() {
+		ui.Column(c).Width(720).MaxWidthPercent(100).Gap(14).Children(func() {
+			layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(28, 22).Gap(12).
+				AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.FolderOpen()).FontSize(38).TextColor(tk.Primary)
+				ui.Text(c, "修复文件夹里的乱码文件名").FontSize(20).FontWeight(600).TextColor(tk.Text)
+				display.Text(c, "直接读取磁盘上的文件名，按源编码重新解释后原地重命名。文件内容、位置和时间都不会改变。", display.TextProps{
+					Type: display.TextSecondary,
+				})
+				choice.Checkbox(c, &a.folderRecursive, "包含子目录", choice.CheckboxProps{}).
+					OnChange(func() { a.setFolderRecursive(a.folderRecursive) })
+				action.Button(c, "选择文件夹", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
+					OnClick(a.PickFolder)
+				ui.Text(c, "也可以把文件夹拖进窗口。").FontSize(11).TextColor(tk.TextTertiary)
+			})
+			if a.folderLoading {
+				ui.Row(c).Gap(8).Center().Children(func() {
+					feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+					display.Text(c, "正在扫描文件夹…", display.TextProps{Type: display.TextSecondary})
+				})
+			}
+			if note != "" {
+				feedback.Alert(c, "文件夹模式", feedback.AlertProps{
+					Type: feedback.Warning, Description: note,
+				})
+			}
+			if a.folderErr != "" {
+				feedback.Alert(c, "无法扫描文件夹", feedback.AlertProps{
+					Type: feedback.Error, Description: a.folderErr, Selectable: true,
+				})
+			}
+		})
+	})
+}
+
+func (a *App) folderCard(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.FolderOpen()).FontSize(18).TextColor(tk.Primary).Shrink(0)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, filepath.Base(a.folderRoot)).FontSize(14).FontWeight(600).SingleLine()
+				ui.Text(c, a.folderRoot).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			})
+			if a.folderLoading {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+					ui.Text(c, "扫描中…").FontSize(12).TextColor(tk.TextTertiary)
+				})
+			} else {
+				display.Tag(c, fmt.Sprintf("%d 个项目", len(a.folderEntries)), display.TagProps{
+					Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
+				})
+			}
+			choice.Checkbox(c, &a.folderRecursive, "包含子目录", choice.CheckboxProps{}).
+				OnChange(func() { a.setFolderRecursive(a.folderRecursive) })
+			action.Button(c, "重新扫描", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+				OnClick(func() { a.ScanFolder(a.folderRoot, true) })
+			action.Button(c, "更换文件夹", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+				OnClick(a.PickFolder)
+		})
+		if a.folderErr != "" {
+			ui.Box(c).Margin(8, 0, 0, 0).Children(func() {
+				feedback.Alert(c, "提示", feedback.AlertProps{Type: feedback.Error, Description: a.folderErr})
+			})
+		}
+	})
+}
+
+func (a *App) folderEncodingCard(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Gap(10).Children(func() {
+		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					display.Text(c, "源编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+					action.Button(c, "候选编码", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+						OnClick(func() {
+							a.OpenCandidates(&a.folderDetection, func(id encoding.ID) { a.setFolderSourceChoice(string(id)) })
+						})
+				})
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+					selectMenuLabeled(c, &a.folderSourceChoice, sourceOptions(a.folderDetection), 280, "", func(v string) {
+						a.setFolderSourceChoice(v)
+					})
+					detectionTag(c, a.folderDetection, a.folderSourceChoice == string(encoding.Auto))
+				})
+				if a.folderDetection.Reason != "" && !a.folderDetection.ASCIIOnly {
+					ui.Text(c, a.folderDetection.Reason).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+				}
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+				display.Text(c, "重命名方式", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+				selectMenuLabeled(c, &a.folderConflict, folderConflictOptions(), 280, "", func(v string) {
+					a.folderConflict = v
+					a.rebuildFolder()
+				})
+				ui.Text(c, "只修改文件名；文件内容、所在位置和时间保持不变。").
+					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+			})
+		})
+		if !a.folderDetection.ASCIIOnly && a.folderDetection.Confidence < 0.6 {
+			feedback.Alert(c, "自动检测不确定", feedback.AlertProps{
+				Type:        feedback.Warning,
+				Description: "候选编码的得分很接近。请点“候选编码”，看哪个样例最像正常文件名。",
+			})
+		}
+	})
+}
+
+func (a *App) folderToolbar(c *ui.Context) {
+	a.folderViewRows = a.filteredFolderRows()
+	tk := theme.TokensOf(c)
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
+			field.SearchBar(c, &a.folderQuery, field.SearchBarProps{
+				Placeholder: "搜索路径…", Size: theme.Middle,
+			})
+		})
+		ui.Box(c).Grow(1)
+		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(func() { a.folderSetAll(true) })
+		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(func() { a.folderSetAll(false) })
+		ui.Text(c, fmt.Sprintf("已选 %d/%d · 修复 %d · 跳过 %d",
+			a.folderStats.Selected, len(a.folderRows), a.folderStats.Changed, a.folderStats.Skipped)).
+			FontSize(12).TextColor(tk.TextTertiary)
+	})
+}
+
+func (a *App) folderTable(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Grow(1).Basis(0).MinHeight(0).
+		Clip().Children(func() {
+		cols := []ui.TableColumn{
+			{Title: "", ID: "check", Width: 36, Fixed: true},
+			{Title: "状态", ID: "status", Width: 56, Fixed: true},
+			{Title: "当前路径（按字节直读）", ID: "current"},
+			{Title: "修复后路径", ID: "fixed"},
+			{Title: "类型", ID: "kind", Width: 64, Fixed: true},
+			{Title: "源编码", ID: "enc", Width: 140},
+		}
+		ui.Table(c, &a.folderList, cols, len(a.folderViewRows), func(row, col int) {
+			idx := a.folderViewRows[row]
+			r := a.folderRows[idx]
+			switch col {
+			case 0:
+				choice.Checkbox(c.Key(idx), &a.folderChecked[idx], "", choice.CheckboxProps{Size: 16}).
+					OnChange(func() { a.folderSelDirty = true })
+			case 1:
+				label, color := folderStatus(r, tk)
+				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
+			case 2:
+				name := strings.ToValidUTF8(r.Entry.Rel, "\uFFFD")
+				ui.Text(c, name).FontSize(12).TextColor(tk.TextTertiary).SingleLine().
+					Tooltip(name)
+			case 3:
+				name := r.Output
+				if name == "" {
+					name = "—"
+				}
+				if r.Skip {
+					name += "（将跳过）"
+				}
+				if len(r.Warnings) > 0 {
+					name = "⚠ " + name
+				}
+				t := ui.Text(c, name).FontSize(12).SingleLine()
+				if r.Changed && !r.Skip && r.Selected {
+					t.TextColor(tk.Primary)
+				}
+				if len(r.Warnings) > 0 {
+					t.Tooltip(strings.Join(r.Warnings, "\n"))
+				}
+			case 4:
+				kind := "文件"
+				if r.Entry.IsDir {
+					kind = "目录"
+				} else if r.Entry.Link {
+					kind = "链接"
+				}
+				ui.Text(c, kind).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
+			case 5:
+				a.folderEntrySourceSelect(c, idx, r, 118)
+			}
+		}).Grow(1).Basis(0).MinHeight(0)
+	})
+}
+
+func folderStatus(r folder.Row, tk *theme.Tokens) (string, ui.Color) {
+	switch {
+	case !r.Selected:
+		return "未选", tk.TextTertiary
+	case r.Skip:
+		return "跳过", tk.TextTertiary
+	case len(r.Warnings) > 0:
+		return "注意", tk.Warning
+	case r.Changed:
+		return "修复", tk.Primary
+	default:
+		return "正常", tk.TextTertiary
+	}
+}
+
+func (a *App) folderEntrySourceSelect(c *ui.Context, idx int, r folder.Row, width float32) {
+	current := a.folderEntrySelectValue(idx, r)
+	label := "全局"
+	if r.Override != "" && r.Override != encoding.Global && r.Override != encoding.Auto {
+		label = shortEncoding(r.Override)
+	}
+	tip := "此文件使用全局源编码：" + encoding.Label(a.folderSourceEnc)
+	if label != "全局" {
+		tip = "此文件单独使用 " + encoding.Label(r.Override)
+	}
+	c.Key(fmt.Sprintf("folder-enc-%d", idx))
+	selectMenuLabeled(c, current, entryEncodingOptions(), width, label, func(v string) {
+		a.setFolderEntryEncoding(idx, encoding.ID(v))
+	}).Tooltip(tip)
+}
+
+func folderConflictOptions() []field.SelectOption {
+	return []field.SelectOption{
+		{Value: "rename", Label: "重名时保留两者"},
+		{Value: "skip", Label: "重名时跳过"},
+	}
+}
+
+func (a *App) folderFooter(c *ui.Context) {
+	tk := theme.TokensOf(c)
+	ui.Row(c).Height(62).Padding(0, 20).Gap(12).AlignItems(ui.Center).
+		BorderWidth(1, 0, 0, 0).BorderColor(tk.Border).Background(tk.BgContainer).Children(func() {
+		if a.folderApplying {
+			ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
+				feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+				ui.Text(c, "正在重命名…").FontSize(12).TextColor(tk.TextSecondary)
+			})
+			return
+		}
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
+			ui.Text(c, "直接重命名磁盘上的文件 · 不修改文件内容").FontSize(12).TextColor(tk.TextSecondary)
+			ui.Text(c, fmt.Sprintf("已选 %d 个 · 修复 %d · 跳过 %d · 警告 %d",
+				a.folderStats.Selected, a.folderStats.Changed, a.folderStats.Skipped, a.folderStats.Warnings)).
+				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
+		})
+		if a.folderRoot == "" {
+			return
+		}
+		if len(a.folderUndo) > 0 {
+			action.Button(c, "撤销上次重命名", action.ButtonProps{Variant: action.Text, Size: theme.Middle}).
+				OnClick(a.undoFolderRename)
+		}
+		action.Button(c, "开始重命名", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
+			Disabled(a.folderLoading || a.folderStats.Selected == 0 || a.folderStats.Changed == 0).
+			OnClick(a.beginFolderRename)
+	})
 }
 
 func (a *App) fileCard(c *ui.Context) {
@@ -232,13 +553,15 @@ func (a *App) encodingCard(c *ui.Context) {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					display.Text(c, "源编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
 					action.Button(c, "候选编码", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-						OnClick(func() { a.showCandidates = true })
+						OnClick(func() {
+							a.OpenCandidates(&a.detection, func(id encoding.ID) { a.setSourceChoice(string(id)) })
+						})
 				})
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					selectMenuLabeled(c, &a.sourceChoice, a.sourceOptions(), 280, "", func(v string) {
+					selectMenuLabeled(c, &a.sourceChoice, sourceOptions(a.detection), 280, "", func(v string) {
 						a.setSourceChoice(v)
 					})
-					a.detectionTag(c)
+					detectionTag(c, a.detection, a.sourceChoice == string(encoding.Auto))
 				})
 				if a.detection.Reason != "" && !a.detection.ASCIIOnly {
 					ui.Text(c, a.detection.Reason).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
@@ -269,22 +592,22 @@ func (a *App) encodingCard(c *ui.Context) {
 	})
 }
 
-func (a *App) detectionTag(c *ui.Context) {
-	if a.sourceChoice != string(encoding.Auto) {
+func detectionTag(c *ui.Context, det encoding.Result, auto bool) {
+	if !auto {
 		display.Tag(c, "手动选择", display.TagProps{
 			Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
 		})
 		return
 	}
-	if a.detection.ASCIIOnly {
+	if det.ASCIIOnly {
 		display.Tag(c, "ASCII · 无需转换", display.TagProps{
 			Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
 		})
 		return
 	}
-	conf := int(a.detection.Confidence*100 + 0.5)
+	conf := int(det.Confidence*100 + 0.5)
 	color := display.TagGreen
-	if a.detection.Confidence < 0.6 {
+	if det.Confidence < 0.6 {
 		color = display.TagWarning
 	}
 	display.Tag(c, fmt.Sprintf("置信度 %d%%", conf), display.TagProps{
@@ -326,13 +649,13 @@ func formatOptions() []field.SelectOption {
 	}
 }
 
-func (a *App) sourceOptions() []field.SelectOption {
+func sourceOptions(det encoding.Result) []field.SelectOption {
 	detected := ""
-	if a.detection.Best != "" {
-		if a.detection.ASCIIOnly {
+	if det.Best != "" {
+		if det.ASCIIOnly {
 			detected = "ASCII"
 		} else {
-			detected = encoding.Label(a.detection.Best)
+			detected = encoding.Label(det.Best)
 		}
 	}
 	var opts []field.SelectOption
@@ -623,6 +946,10 @@ func sizeLabel(r extract.Row) string {
 }
 
 func (a *App) footer(c *ui.Context) {
+	if a.mode == modeFolder {
+		a.folderFooter(c)
+		return
+	}
 	tk := theme.TokensOf(c)
 	ui.Row(c).Height(62).Padding(0, 20).Gap(12).AlignItems(ui.Center).
 		BorderWidth(1, 0, 0, 0).BorderColor(tk.Border).Background(tk.BgContainer).Children(func() {
@@ -735,18 +1062,26 @@ func (a *App) modals(c *ui.Context) {
 	}
 
 	if a.showCandidates {
+		det := a.candidateDet
+		if det == nil {
+			det = &a.detection
+		}
+		apply := a.candidateApply
+		if apply == nil {
+			apply = func(id encoding.ID) { a.setSourceChoice(string(id)) }
+		}
 		feedback.Modal(c, &a.showCandidates, feedback.ModalProps{
 			Title: "选择正确的编码", OkText: "关闭", CancelText: "取消", Width: 620,
 		}, func() {
 			ui.Text(c, "看哪个候选最像正常的文件名，点一下即可应用。").
 				FontSize(12).TextColor(theme.TokensOf(c).TextTertiary).Margin(0, 0, 8, 0)
-			if a.detection.ASCIIOnly {
+			if det.ASCIIOnly {
 				display.Text(c, "文件名只包含 ASCII 字符（英文字母、数字和常见符号），不涉及多字节编码，不需要转换。", display.TextProps{
 					Type: display.TextSecondary, FontSize: 12,
 				})
 				ui.Box(c).Height(6)
 			}
-			for _, cand := range a.detection.Candidates {
+			for _, cand := range det.Candidates {
 				cand := cand
 				row := layout.Block(c, layout.BlockProps{Clickable: true, Variant: layout.BlockBorderless}).
 					Padding(8, 10).Gap(4)
@@ -762,10 +1097,82 @@ func (a *App) modals(c *ui.Context) {
 						FontSize(12).TextColor(theme.TokensOf(c).TextTertiary).SingleLine()
 				})
 				if row.Clicked() {
-					a.setSourceChoice(string(cand.ID))
+					apply(cand.ID)
 					a.showCandidates = false
 				}
 			}
+		})
+	}
+
+	if a.showFolderConfirm {
+		ok := feedback.Modal(c, &a.showFolderConfirm, feedback.ModalProps{
+			Title: "确认重命名", OkText: "确认重命名", CancelText: "取消", Width: 520,
+		}, func() {
+			tk := theme.TokensOf(c)
+			ui.Text(c, fmt.Sprintf("将在 %s 中重命名 %d 个名称。", a.folderRoot, a.folderStats.Changed)).
+				FontSize(13).TextColor(tk.Text)
+			ui.Text(c, "只修改文件名，不移动文件，也不修改文件内容。").
+				FontSize(12).TextColor(tk.TextSecondary).Margin(4, 0, 8, 0)
+			if a.folderStats.Skipped > 0 {
+				feedback.Alert(c, fmt.Sprintf("%d 个条目将被跳过", a.folderStats.Skipped), feedback.AlertProps{
+					Type:        feedback.Warning,
+					Description: "目标已存在或文件名无效。",
+				})
+			}
+		})
+		if ok {
+			a.startFolderRename()
+		}
+	}
+
+	if a.showFolderReport {
+		rep := a.folderReport
+		title := "重命名完成"
+		if a.folderReportUndo {
+			if len(rep.Errors) > 0 {
+				title = "撤销失败"
+			} else {
+				title = "撤销完成"
+			}
+		} else if len(rep.Errors) > 0 {
+			if rep.Renamed > 0 {
+				title = "部分完成"
+			} else {
+				title = "重命名失败"
+			}
+		}
+		feedback.Modal(c, &a.showFolderReport, feedback.ModalProps{
+			Title: title, NoFooter: true, Width: 560,
+		}, func() {
+			tk := theme.TokensOf(c)
+			verb := "重命名"
+			if a.folderReportUndo {
+				verb = "撤销"
+			}
+			ui.Text(c, fmt.Sprintf("%d 个名称已%s · 用时 %s",
+				rep.Renamed, verb, rep.Elapsed.Round(time.Millisecond))).
+				FontSize(13).TextColor(tk.Text)
+			if len(rep.Errors) > 0 {
+				ui.Text(c, fmt.Sprintf("%d 个条目失败", len(rep.Errors))).
+					FontSize(12).TextColor(tk.Warning).Margin(12, 0, 4, 0)
+				ui.Scroll(c).MaxHeight(160).Children(func() {
+					ui.Column(c).Gap(4).Children(func() {
+						for _, e := range rep.Errors {
+							ui.Text(c, e.Path+" — "+e.Err.Error()).
+								FontSize(12).TextColor(tk.TextSecondary).SingleLine().
+								Tooltip(e.Err.Error())
+						}
+					})
+				})
+			}
+			ui.Row(c).Justify(ui.End).Gap(8).Margin(12, 0, 0, 0).Children(func() {
+				if len(a.folderUndo) > 0 {
+					action.Button(c, "撤销本次重命名", action.ButtonProps{Variant: action.Default}).
+						OnClick(a.undoFolderRename)
+				}
+				action.Button(c, "关闭", action.ButtonProps{Variant: action.Primary}).
+					OnClick(func() { a.showFolderReport = false })
+			})
 		})
 	}
 

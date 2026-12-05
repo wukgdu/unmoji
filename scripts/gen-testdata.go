@@ -1,7 +1,7 @@
 //go:build ignore
 
-// Command gen-testdata writes the local archive fixtures under testdata/.
-// Run it with: go run scripts/gen-testdata.go
+// Command gen-testdata writes the local archive and folder fixtures under
+// testdata/. Run it with: go run scripts/gen-testdata.go
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"unmoji/internal/encoding"
@@ -53,6 +54,7 @@ func main() {
 	}, encoding.ShiftJIS, false)
 	writeMixedZIP("testdata/mixed.zip")
 	writeTARGZ("testdata/gbk.tar.gz", items)
+	writeFolder("testdata/folder-gbk", items)
 	writeEncryptedZIP("testdata/encrypted-aes.zip", yzip.AES256Encryption)
 	writeEncryptedZIP("testdata/encrypted-zipcrypto.zip", yzip.StandardEncryption)
 	write7z("testdata/fixture.7z", false)
@@ -179,6 +181,41 @@ func write7z(path string, encrypted bool) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		panic(fmt.Sprintf("7z: %v: %s", err, out))
 	}
+}
+
+// writeFolder writes the same names as the GBK archive as real files in a
+// folder, for the folder repair mode. It is Linux-only: only there can the
+// test keep the original GBK bytes as a file name.
+func writeFolder(root string, list []item) {
+	if runtime.GOOS != "linux" {
+		fmt.Println("folder fixtures are Linux-only; skipped", root)
+		return
+	}
+	if err := os.RemoveAll(root); err != nil {
+		panic(err)
+	}
+	for _, it := range list {
+		raw, ok := encoding.Encode(it.name, encoding.GBK)
+		if !ok {
+			panic("encode " + it.name)
+		}
+		full := filepath.Join(root, filepath.FromSlash(string(raw)))
+		if it.dir {
+			if err := os.MkdirAll(full, 0o755); err != nil {
+				panic(err)
+			}
+			_ = os.Chtimes(full, mod, mod)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(full, []byte(it.body), 0o644); err != nil {
+			panic(err)
+		}
+		_ = os.Chtimes(full, mod, mod)
+	}
+	writeFile(filepath.Join(root, "normal.txt"), []byte("plain\n"))
 }
 
 func writeTARGZ(path string, list []item) {
