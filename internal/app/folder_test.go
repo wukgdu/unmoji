@@ -158,6 +158,32 @@ func TestFiltersSeparateWarningsFromSkipped(t *testing.T) {
 	}
 }
 
+func TestFolderSelectNeedsRepair(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("folder mode is Linux-only")
+	}
+	root := t.TempDir()
+	raw, _ := encoding.Encode("报告.txt", encoding.GBK)
+	if err := os.WriteFile(filepath.Join(root, string(raw)), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "normal.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := newFolderApp(t, root)
+	tt := ui.NewTester(a.View, 1200, 820)
+	if err := tt.Click("只选需修复"); err != nil {
+		t.Fatalf("select needs repair: %v", err)
+	}
+	tt.Frame()
+	for i, r := range a.folderRows {
+		want := r.Changed && !r.Skip
+		if a.folderChecked[i] != want {
+			t.Fatalf("row %q checked = %v, want %v", r.Entry.Name, a.folderChecked[i], want)
+		}
+	}
+}
+
 func TestFolderModeSwitch(t *testing.T) {
 	a := New()
 	if a.mode != modeArchive {

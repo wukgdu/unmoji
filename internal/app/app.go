@@ -707,6 +707,16 @@ func (a *App) folderSetAll(selected bool) {
 	a.rebuildFolder()
 }
 
+// folderSelectNeedsRepair selects the rows whose names would change.
+func (a *App) folderSelectNeedsRepair() {
+	for i, r := range a.folderRows {
+		if i < len(a.folderChecked) {
+			a.folderChecked[i] = r.Changed && !r.Skip
+		}
+	}
+	a.rebuildFolder()
+}
+
 func (a *App) filteredFolderRows() []int {
 	q := strings.ToLower(strings.TrimSpace(a.folderQuery))
 	out := make([]int, 0, len(a.folderRows))

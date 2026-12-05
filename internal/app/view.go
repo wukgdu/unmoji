@@ -409,6 +409,8 @@ func (a *App) folderToolbar(c *ui.Context) {
 			OnClick(func() { a.folderSetAll(true) })
 		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(func() { a.folderSetAll(false) })
+		action.Button(c, "只选需修复", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+			OnClick(a.folderSelectNeedsRepair)
 	})
 }
 
