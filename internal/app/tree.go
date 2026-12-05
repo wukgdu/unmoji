@@ -153,7 +153,7 @@ func (a *App) treeCard(c *ui.Context) {
 			if n.idx >= 0 && n.idx < len(a.rows) {
 				r = a.rows[n.idx]
 			}
-			rowEl := ui.Row(row.Context).Height(34).Padding(0, 8).Gap(8).AlignItems(ui.Center)
+			rowEl := ui.Row(row.Context).Height(previewRowHeight).Padding(0, 8).Gap(8).AlignItems(ui.Center)
 			if rowEl.Hovered() {
 				rowEl.Background(tk.FillQuaternary)
 			}

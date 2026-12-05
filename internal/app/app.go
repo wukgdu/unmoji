@@ -29,6 +29,9 @@ const (
 	modeFolder  appMode = "folder"
 )
 
+// previewRowHeight keeps the flat table and the tree at the same row height.
+const previewRowHeight float32 = 38
+
 // App is the single window's state. The view reads it on the main thread;
 // background work publishes changes with Window.Update.
 type App struct {
@@ -166,6 +169,9 @@ func New() *App {
 		entrySelect:   map[int]*string{},
 		treeCollapsed: map[string]bool{},
 		renderer:      settings.RendererCPU,
+
+		table:      ui.ListState{RowHeight: previewRowHeight},
+		folderList: ui.ListState{RowHeight: previewRowHeight},
 
 		mode:                modeArchive,
 		folderRecursive:     true,
