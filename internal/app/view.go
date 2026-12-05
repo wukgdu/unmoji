@@ -994,8 +994,8 @@ func (a *App) footer(c *ui.Context) {
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "解压位置每次询问 · 源编码列可单独指定").FontSize(12).TextColor(tk.TextSecondary)
-			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 警告 %d",
-				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Warnings)).
+			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 跳过 %d · 警告 %d",
+				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Skipped, a.stats.Warnings)).
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		})
 		action.Button(c, "开始解压", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
