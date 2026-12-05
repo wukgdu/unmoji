@@ -383,7 +383,7 @@ func (a *App) folderToolbar(c *ui.Context) {
 				Placeholder: "搜索路径…", Size: theme.Middle,
 			})
 		})
-		for i, label := range []string{"全部", "有变化", "有警告", "已选", "将跳过"} {
+		for i, label := range []string{"全部", "有变化", "有警告", "已选", "未选", "跳过"} {
 			variant := action.Text
 			if a.folderFilter == i {
 				variant = action.Primary
@@ -480,7 +480,7 @@ func folderStatus(r folder.Row, tk *theme.Tokens) (string, ui.Color) {
 	case r.Skip:
 		return "跳过", tk.TextTertiary
 	case len(r.Warnings) > 0:
-		return "注意", tk.Warning
+		return "警告", tk.Warning
 	case r.Changed:
 		return "修复", tk.Primary
 	default:
@@ -524,8 +524,9 @@ func (a *App) folderFooter(c *ui.Context) {
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "直接重命名磁盘上的文件 · 不修改文件内容").FontSize(12).TextColor(tk.TextSecondary)
-			ui.Text(c, fmt.Sprintf("已选 %d 个 · 修复 %d · 跳过 %d · 警告 %d",
-				a.folderStats.Selected, a.folderStats.Changed, a.folderStats.Skipped, a.folderStats.Warnings)).
+			ui.Text(c, fmt.Sprintf("已选 %d/%d · 修复 %d · 未选 %d · 跳过 %d · 警告 %d",
+				a.folderStats.Selected, len(a.folderRows), a.folderStats.Changed,
+				a.folderStats.Unselected, a.folderStats.Skipped, a.folderStats.Warnings)).
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		})
 		if a.folderRoot == "" {
@@ -726,7 +727,7 @@ func (a *App) toolbar(c *ui.Context) {
 				Placeholder: "搜索文件名…", Size: theme.Middle,
 			})
 		})
-		for i, label := range []string{"全部", "有变化", "有警告", "已选", "将跳过"} {
+		for i, label := range []string{"全部", "有变化", "有警告", "已选", "未选", "跳过"} {
 			variant := action.Text
 			if a.filter == i {
 				variant = action.Primary
@@ -832,10 +833,12 @@ func (a *App) tableCard(c *ui.Context) {
 
 func rowStatus(r extract.Row, tk *theme.Tokens) (string, ui.Color) {
 	switch {
+	case !r.Selected:
+		return "未选", tk.TextTertiary
 	case r.Skip:
 		return "跳过", tk.TextTertiary
 	case len(r.Warnings) > 0:
-		return "注意", tk.Warning
+		return "警告", tk.Warning
 	case r.Changed:
 		return "修复", tk.Primary
 	default:
@@ -992,8 +995,9 @@ func (a *App) footer(c *ui.Context) {
 		}
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "解压位置每次询问 · 源编码列可单独指定").FontSize(12).TextColor(tk.TextSecondary)
-			ui.Text(c, fmt.Sprintf("已选 %d 个条目 · %s · 修复 %d · 跳过 %d · 警告 %d",
-				a.stats.Selected, humanBytes(a.stats.Bytes), a.stats.Changed, a.stats.Skipped, a.stats.Warnings)).
+			ui.Text(c, fmt.Sprintf("已选 %d/%d · %s · 修复 %d · 未选 %d · 跳过 %d · 警告 %d",
+				a.stats.Selected, len(a.rows), humanBytes(a.stats.Bytes), a.stats.Changed,
+				a.stats.Unselected, a.stats.Skipped, a.stats.Warnings)).
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		})
 		action.Button(c, "开始解压", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"unmoji/internal/encoding"
+	"unmoji/internal/extract"
 	"unmoji/internal/folder"
 )
 
@@ -135,13 +136,20 @@ func TestFolderTreeAndFilters(t *testing.T) {
 	}
 
 	a.folderSetAll(false)
+	if a.folderStats.Unselected != len(a.folderRows) || a.folderStats.Selected != 0 || a.folderStats.Skipped != 0 {
+		t.Fatalf("stats after deselect = %+v, want all unselected", a.folderStats)
+	}
 	a.folderFilter = 2
 	if got := a.filteredFolderRows(); len(got) != 0 {
 		t.Fatalf("warning filter with nothing selected shows %d rows, want none", len(got))
 	}
 	a.folderFilter = 4
 	if got := a.filteredFolderRows(); len(got) != len(a.folderRows) {
-		t.Fatalf("skip filter with nothing selected shows %d of %d rows, want all", len(got), len(a.folderRows))
+		t.Fatalf("unselected filter with nothing selected shows %d of %d rows, want all", len(got), len(a.folderRows))
+	}
+	a.folderFilter = 5
+	if got := a.filteredFolderRows(); len(got) != 0 {
+		t.Fatalf("skip filter with nothing selected shows %d rows, want none", len(got))
 	}
 }
 
@@ -154,7 +162,42 @@ func TestFiltersSeparateWarningsFromSkipped(t *testing.T) {
 	}
 	a.filter = 4
 	if got := a.filteredRows(); len(got) != len(a.rows) {
-		t.Fatalf("archive skip filter with nothing selected shows %d of %d rows, want all", len(got), len(a.rows))
+		t.Fatalf("archive unselected filter with nothing selected shows %d of %d rows, want all", len(got), len(a.rows))
+	}
+	a.filter = 5
+	if got := a.filteredRows(); len(got) != 0 {
+		t.Fatalf("archive skip filter with nothing selected shows %d rows, want none", len(got))
+	}
+}
+
+func TestFiltersSplitUnselectedAndSkipped(t *testing.T) {
+	a := New()
+	a.rows = []extract.Row{
+		{Selected: false},
+		{Selected: true, Skip: true},
+		{Selected: true},
+	}
+	a.filter = 4
+	if got := a.filteredRows(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("archive unselected filter = %v, want only row 0", got)
+	}
+	a.filter = 5
+	if got := a.filteredRows(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("archive skip filter = %v, want only row 1", got)
+	}
+
+	a.folderRows = []folder.Row{
+		{Selected: false},
+		{Selected: true, Skip: true},
+		{Selected: true},
+	}
+	a.folderFilter = 4
+	if got := a.filteredFolderRows(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("folder unselected filter = %v, want only row 0", got)
+	}
+	a.folderFilter = 5
+	if got := a.filteredFolderRows(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("folder skip filter = %v, want only row 1", got)
 	}
 }
 
@@ -181,6 +224,30 @@ func TestFolderSelectNeedsRepair(t *testing.T) {
 		if a.folderChecked[i] != want {
 			t.Fatalf("row %q checked = %v, want %v", r.Entry.Name, a.folderChecked[i], want)
 		}
+	}
+}
+
+func TestWarningFilterShowsOnlyActiveWarnings(t *testing.T) {
+	a := New()
+	a.rows = []extract.Row{
+		{Selected: true, Warnings: []string{"w"}},
+		{Selected: false, Warnings: []string{"w"}},
+		{Selected: true, Skip: true, Warnings: []string{"w"}},
+	}
+	a.checked = []bool{true, false, true}
+	a.filter = 2
+	if got := a.filteredRows(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("archive warning filter = %v, want only row 0", got)
+	}
+
+	a.folderRows = []folder.Row{
+		{Selected: true, Warnings: []string{"w"}},
+		{Selected: false, Warnings: []string{"w"}},
+		{Selected: true, Skip: true, Warnings: []string{"w"}},
+	}
+	a.folderFilter = 2
+	if got := a.filteredFolderRows(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("folder warning filter = %v, want only row 0", got)
 	}
 }
 

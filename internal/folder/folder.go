@@ -78,13 +78,14 @@ type Row struct {
 
 // Stats summarizes a plan.
 type Stats struct {
-	Total    int
-	Files    int
-	Dirs     int
-	Changed  int
-	Selected int
-	Skipped  int
-	Warnings int
+	Total      int
+	Files      int
+	Dirs       int
+	Changed    int
+	Selected   int
+	Unselected int
+	Skipped    int
+	Warnings   int
 }
 
 // Rename is one applied rename, with absolute paths.
@@ -259,7 +260,11 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 				dirMap[e.Rel] = e.Rel
 			}
 			rows = append(rows, row)
-			stats.Skipped++
+			if sel {
+				stats.Skipped++
+			} else {
+				stats.Unselected++
+			}
 			continue
 		}
 		row.Changed = target != e.Name
@@ -307,7 +312,7 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 
 		switch {
 		case !sel:
-			// The entry stays as it is; the preview still shows its repair.
+			stats.Unselected++
 		case row.Skip:
 			stats.Skipped++
 		default:
@@ -321,7 +326,7 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 				stats.Changed++
 			}
 		}
-		if len(row.Warnings) > 0 {
+		if row.Selected && !row.Skip && len(row.Warnings) > 0 {
 			stats.Warnings++
 		}
 		rows = append(rows, row)

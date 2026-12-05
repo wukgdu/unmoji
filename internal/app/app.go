@@ -734,15 +734,19 @@ func (a *App) filteredFolderRows() []int {
 				continue
 			}
 		case 2:
-			if len(r.Warnings) == 0 {
+			if !r.Selected || r.Skip || len(r.Warnings) == 0 {
 				continue
 			}
 		case 3:
-			if !r.Selected {
+			if !r.Selected || r.Skip {
 				continue
 			}
 		case 4:
-			if r.Selected && !r.Skip {
+			if r.Selected {
+				continue
+			}
+		case 5:
+			if !r.Selected || !r.Skip {
 				continue
 			}
 		}
@@ -846,15 +850,19 @@ func (a *App) filteredRows() []int {
 				continue
 			}
 		case 2:
-			if len(r.Warnings) == 0 {
+			if !r.Selected || r.Skip || len(r.Warnings) == 0 {
 				continue
 			}
 		case 3:
-			if i >= len(a.checked) || !a.checked[i] {
+			if i >= len(a.checked) || !a.checked[i] || r.Skip {
 				continue
 			}
 		case 4:
-			if !r.Skip {
+			if r.Selected {
+				continue
+			}
+		case 5:
+			if !r.Selected || !r.Skip {
 				continue
 			}
 		}

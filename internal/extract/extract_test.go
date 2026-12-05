@@ -125,6 +125,55 @@ func TestBuildAndExtractGBKZIP(t *testing.T) {
 	}
 }
 
+func TestBuildSplitsUnselectedFromSkipped(t *testing.T) {
+	path := buildZIP(t, []zipItem{
+		{name: "a.txt", body: "a", mode: 0o644},
+		{name: "b.txt", body: "b", mode: 0o644},
+	})
+	a, err := archive.Open(path, archive.ZIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	rows, stats := Build(a.Entries(), Options{
+		Source: encoding.GBK, Dest: encoding.UTF8,
+		Selected: []bool{true, false},
+	})
+	if stats.Selected != 1 || stats.Unselected != 1 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want one selected and one unselected", stats)
+	}
+	if !rows[0].Selected || rows[0].Skip {
+		t.Fatalf("row 0 = %+v, want selected and processed", rows[0])
+	}
+	if rows[1].Selected || !rows[1].Skip {
+		t.Fatalf("row 1 = %+v, want unselected and skipped for extraction", rows[1])
+	}
+}
+
+func TestBuildCountsWarningsOnlyForActiveRows(t *testing.T) {
+	path := buildZIP(t, []zipItem{{name: "报告.txt", body: "x", mode: 0o644}})
+	a, err := archive.Open(path, archive.ZIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	rows, stats := Build(a.Entries(), Options{Source: encoding.UTF8, Dest: encoding.UTF8})
+	if len(rows) != 1 || len(rows[0].Warnings) == 0 {
+		t.Fatalf("rows = %+v, want a decode warning", rows)
+	}
+	if stats.Warnings != 1 {
+		t.Fatalf("warnings = %d, want 1 for the selected row", stats.Warnings)
+	}
+
+	_, stats = Build(a.Entries(), Options{
+		Source: encoding.UTF8, Dest: encoding.UTF8, Selected: []bool{false},
+	})
+	if stats.Warnings != 0 {
+		t.Fatalf("warnings = %d, want 0 for an unselected row", stats.Warnings)
+	}
+}
+
 func TestBuildRejectsTraversal(t *testing.T) {
 	path := buildZIP(t, []zipItem{
 		{name: "../../etc/passwd", body: "x", mode: 0o644},

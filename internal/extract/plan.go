@@ -67,6 +67,7 @@ type Row struct {
 	DiskName string // what is written to disk (differs only on Unix for non-UTF-8 destinations)
 	Changed  bool
 	IsLink   bool
+	Selected bool
 	Skip     bool
 	Override encoding.ID
 	Warnings []string
@@ -74,14 +75,15 @@ type Row struct {
 
 // Stats summarizes a plan.
 type Stats struct {
-	Total    int
-	Files    int
-	Dirs     int
-	Selected int
-	Bytes    int64
-	Changed  int
-	Warnings int
-	Skipped  int
+	Total      int
+	Files      int
+	Dirs       int
+	Selected   int
+	Unselected int
+	Bytes      int64
+	Changed    int
+	Warnings   int
+	Skipped    int
 }
 
 // Build decodes names, sanitizes paths, resolves collisions, and reports what
@@ -94,11 +96,10 @@ func Build(entries []archive.Entry, opt Options) ([]Row, Stats) {
 	for i, e := range entries {
 		override := opt.EntryEncoding[i]
 		name, naive, warnings := decodeName(e, opt.Source, override)
-		row := Row{Entry: e, Name: name, Naive: naive, Changed: name != naive, Override: override}
-		if opt.Selected != nil {
-			if i >= len(opt.Selected) || !opt.Selected[i] {
-				row.Skip = true
-			}
+		selected := opt.Selected == nil || (i < len(opt.Selected) && opt.Selected[i])
+		row := Row{Entry: e, Name: name, Naive: naive, Changed: name != naive, Override: override, Selected: selected}
+		if !selected {
+			row.Skip = true
 		}
 
 		out, ok := sanitizePath(name)
@@ -142,12 +143,15 @@ func Build(entries []archive.Entry, opt Options) ([]Row, Stats) {
 		if row.Changed && row.Output != "" && !row.Skip {
 			stats.Changed++
 		}
-		if len(row.Warnings) > 0 {
+		if row.Selected && !row.Skip && len(row.Warnings) > 0 {
 			stats.Warnings++
 		}
-		if row.Skip {
+		switch {
+		case !row.Selected:
+			stats.Unselected++
+		case row.Skip:
 			stats.Skipped++
-		} else {
+		default:
 			stats.Selected++
 			if e.IsDir {
 				stats.Dirs++

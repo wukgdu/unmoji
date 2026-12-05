@@ -304,8 +304,8 @@ func TestBuildCountsOnlySelected(t *testing.T) {
 		Source:   encoding.UTF8,
 		Selected: []bool{false, true},
 	})
-	if stats.Selected != 1 || stats.Changed != 0 {
-		t.Fatalf("stats = %+v, want one selected", stats)
+	if stats.Selected != 1 || stats.Unselected != 1 || stats.Changed != 0 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want one selected and one unselected", stats)
 	}
 	if len(rows) != 2 || rows[0].Selected || !rows[1].Selected {
 		t.Fatalf("rows = %+v", rows)
