@@ -647,7 +647,7 @@ func (a *App) footer(c *ui.Context) {
 				FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 		})
 		action.Button(c, "开始解压", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
-			Disabled(a.showReport || a.ar == nil || a.stats.Selected == 0).OnClick(a.beginExtract)
+			Disabled(a.showReport || a.ar == nil || a.stats.Selected == 0 || a.formatMismatch()).OnClick(a.beginExtract)
 	})
 }
 

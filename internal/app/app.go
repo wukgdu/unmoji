@@ -373,13 +373,18 @@ func (a *App) setFormat(id string) {
 		f = archive.Detect(a.archivePath)
 	}
 	if f == a.format {
+		// Selecting the format already shown also clears a failed switch,
+		// so the user can return to the working preview.
 		a.formatChoice = string(a.format)
+		a.loadErr = ""
 		return
 	}
 	ar, err := archive.Open(a.archivePath, f, archive.OpenOptions{Password: a.password})
 	if err != nil {
-		a.formatChoice = string(a.format)
-		a.loadErr = friendlyOpenError(err, f)
+		// Keep the failed choice visible so the menu shows what was tried;
+		// the archive and its preview stay on the last format that opened.
+		a.formatChoice = string(f)
+		a.loadErr = "切换格式失败，仍显示之前读取的内容：" + friendlyOpenError(err, f)
 		return
 	}
 	old := a.ar
@@ -399,6 +404,12 @@ func (a *App) setFormat(id string) {
 	}
 	a.loadErr = ""
 	a.detectAndRebuild()
+}
+
+// formatMismatch reports that the menu shows a format whose archive could
+// not be opened, so the preview still belongs to a.format.
+func (a *App) formatMismatch() bool {
+	return a.ar != nil && a.formatChoice != string(a.format)
 }
 
 func (a *App) detectAndRebuild() {
@@ -526,7 +537,7 @@ func (a *App) filteredRows() []int {
 }
 
 func (a *App) beginExtract() {
-	if a.ar == nil || a.extracting {
+	if a.ar == nil || a.extracting || a.formatMismatch() {
 		return
 	}
 	if a.stats.Selected == 0 {
@@ -543,7 +554,7 @@ func (a *App) beginExtract() {
 }
 
 func (a *App) startExtract() {
-	if a.ar == nil || a.extracting {
+	if a.ar == nil || a.extracting || a.formatMismatch() {
 		return
 	}
 	if a.destPath == "" {
