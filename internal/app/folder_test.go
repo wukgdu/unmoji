@@ -82,6 +82,59 @@ func TestFolderViewPreviewAndConfirm(t *testing.T) {
 	}
 }
 
+func TestFolderTreeAndFilters(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("folder mode is Linux-only")
+	}
+	root := t.TempDir()
+	dir, _ := encoding.Encode("图片", encoding.GBK)
+	file, _ := encoding.Encode("封面.jpg", encoding.GBK)
+	if err := os.Mkdir(filepath.Join(root, string(dir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, string(dir), string(file)), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "normal.txt"), []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := newFolderApp(t, root)
+	tt := ui.NewTester(a.View, 1200, 820)
+
+	if err := tt.Click("树形"); err != nil {
+		t.Fatalf("tree mode: %v", err)
+	}
+	tt.Frame()
+	if !a.folderTreeMode {
+		t.Fatal("tree mode did not turn on")
+	}
+	if !tt.HasText("图片") || !tt.HasText("封面.jpg") {
+		t.Fatalf("tree rows missing; texts: %v", tt.Texts())
+	}
+
+	if err := tt.Click("有变化"); err != nil {
+		t.Fatalf("changed filter: %v", err)
+	}
+	tt.Frame()
+	if a.folderFilter != 1 {
+		t.Fatalf("filter = %d, want 1", a.folderFilter)
+	}
+	if !tt.HasText("封面.jpg") {
+		t.Fatalf("changed row missing; texts: %v", tt.Texts())
+	}
+	if tt.HasText("normal.txt") {
+		t.Fatalf("unchanged row still shown; texts: %v", tt.Texts())
+	}
+
+	if err := tt.Click("平铺"); err != nil {
+		t.Fatalf("flat mode: %v", err)
+	}
+	tt.Frame()
+	if a.folderTreeMode {
+		t.Fatal("flat mode did not turn on")
+	}
+}
+
 func TestFolderModeSwitch(t *testing.T) {
 	a := New()
 	if a.mode != modeArchive {

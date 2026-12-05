@@ -33,16 +33,33 @@ type treeNode struct {
 	count    int
 }
 
+// treeItem is one path to place in a directory tree.
+type treeItem struct {
+	path string
+	dir  bool
+	idx  int
+}
+
 // buildTree turns the entries in viewRows into visible directory rows.
 // Collapsed directories are kept in treeCollapsed.
 func (a *App) buildTree() []treeRow {
-	root := &treeNode{dir: true, children: map[string]*treeNode{}}
+	items := make([]treeItem, 0, len(a.viewRows))
 	for _, idx := range a.viewRows {
 		r := a.rows[idx]
 		if r.Output == "" {
 			continue
 		}
-		parts := strings.Split(r.Output, "/")
+		items = append(items, treeItem{path: r.Output, dir: r.Entry.IsDir, idx: idx})
+	}
+	return buildPathTree(items, a.treeCollapsed)
+}
+
+// buildPathTree turns paths into visible directory rows, inferring
+// directories that have no entry of their own.
+func buildPathTree(items []treeItem, collapsed map[string]bool) []treeRow {
+	root := &treeNode{dir: true, children: map[string]*treeNode{}}
+	for _, item := range items {
+		parts := strings.Split(item.path, "/")
 		cur := root
 		prefix := ""
 		for i, part := range parts {
@@ -60,11 +77,11 @@ func (a *App) buildTree() []treeRow {
 				cur.children[part] = child
 			}
 			if i == len(parts)-1 {
-				if r.Entry.IsDir {
-					child.idx = idx
+				if item.dir {
+					child.idx = item.idx
 				} else {
 					child.dir = false
-					child.idx = idx
+					child.idx = item.idx
 				}
 			}
 			cur = child
@@ -105,7 +122,7 @@ func (a *App) buildTree() []treeRow {
 				path: ch.path, name: ch.name, depth: depth,
 				dir: ch.dir, idx: ch.idx, count: ch.count,
 			})
-			if ch.dir && !a.treeCollapsed[ch.path] {
+			if ch.dir && !collapsed[ch.path] {
 				walk(ch, depth+1)
 			}
 		}

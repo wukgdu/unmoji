@@ -253,7 +253,11 @@ func (a *App) folderView(c *ui.Context) {
 	}
 	a.folderEncodingCard(c)
 	a.folderToolbar(c)
-	a.folderTable(c)
+	if a.folderTreeMode {
+		a.folderTreeCard(c)
+	} else {
+		a.folderTable(c)
+	}
 }
 
 func (a *App) folderWelcome(c *ui.Context, note string) {
@@ -377,6 +381,27 @@ func (a *App) folderToolbar(c *ui.Context) {
 				Placeholder: "搜索路径…", Size: theme.Middle,
 			})
 		})
+		for i, label := range []string{"全部", "有变化", "有警告", "已选", "将跳过"} {
+			variant := action.Text
+			if a.folderFilter == i {
+				variant = action.Primary
+			}
+			if action.Button(c, label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
+				a.folderFilter = i
+			}
+		}
+		for _, mode := range []struct {
+			label string
+			tree  bool
+		}{{"平铺", false}, {"树形", true}} {
+			variant := action.Text
+			if a.folderTreeMode == mode.tree {
+				variant = action.Primary
+			}
+			if action.Button(c, mode.label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
+				a.folderTreeMode = mode.tree
+			}
+		}
 		ui.Box(c).Grow(1)
 		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
 			OnClick(func() { a.folderSetAll(true) })

@@ -108,32 +108,37 @@ type App struct {
 
 	mode appMode
 
-	folderSeq          int
-	folderRoot         string
-	folderRecursive    bool
-	folderLoading      bool
-	folderErr          string
-	folderEntries      []folder.Entry
-	folderRows         []folder.Row
-	folderStats        folder.Stats
-	folderChecked      []bool
-	folderSelDirty     bool
-	folderDetection    encoding.Result
-	folderSourceChoice string
-	folderSourceEnc    encoding.ID
-	folderEntryEnc     map[int]encoding.ID
-	folderEntrySelect  map[int]*string
-	folderConflict     string
-	folderQuery        string
-	folderViewRows     []int
-	folderList         ui.ListState
-	folderApplying     bool
-	folderUndo         []folder.Rename
-	folderUndoRoot     string
-	showFolderConfirm  bool
-	showFolderReport   bool
-	folderReport       folder.Report
-	folderReportUndo   bool
+	folderSeq           int
+	folderRoot          string
+	folderRecursive     bool
+	folderLoading       bool
+	folderErr           string
+	folderEntries       []folder.Entry
+	folderRows          []folder.Row
+	folderStats         folder.Stats
+	folderChecked       []bool
+	folderSelDirty      bool
+	folderDetection     encoding.Result
+	folderSourceChoice  string
+	folderSourceEnc     encoding.ID
+	folderEntryEnc      map[int]encoding.ID
+	folderEntrySelect   map[int]*string
+	folderConflict      string
+	folderQuery         string
+	folderFilter        int
+	folderTreeMode      bool
+	folderViewRows      []int
+	folderList          ui.ListState
+	folderTreeList      ui.ListState
+	folderTreeCollapsed map[string]bool
+	folderTreeView      []treeRow
+	folderApplying      bool
+	folderUndo          []folder.Rename
+	folderUndoRoot      string
+	showFolderConfirm   bool
+	showFolderReport    bool
+	folderReport        folder.Report
+	folderReportUndo    bool
 
 	candidateDet   *encoding.Result
 	candidateApply func(encoding.ID)
@@ -162,13 +167,14 @@ func New() *App {
 		treeCollapsed: map[string]bool{},
 		renderer:      settings.RendererCPU,
 
-		mode:               modeArchive,
-		folderRecursive:    true,
-		folderSourceChoice: string(encoding.Auto),
-		folderSourceEnc:    encoding.UTF8,
-		folderEntryEnc:     map[int]encoding.ID{},
-		folderEntrySelect:  map[int]*string{},
-		folderConflict:     "rename",
+		mode:                modeArchive,
+		folderRecursive:     true,
+		folderSourceChoice:  string(encoding.Auto),
+		folderSourceEnc:     encoding.UTF8,
+		folderEntryEnc:      map[int]encoding.ID{},
+		folderEntrySelect:   map[int]*string{},
+		folderConflict:      "rename",
+		folderTreeCollapsed: map[string]bool{},
 	}
 }
 
@@ -618,6 +624,7 @@ func (a *App) ScanFolder(root string, keepUndo bool) {
 			}
 			a.folderEntryEnc = map[int]encoding.ID{}
 			a.folderEntrySelect = map[int]*string{}
+			a.folderTreeCollapsed = map[string]bool{}
 			a.folderChecked = make([]bool, len(entries))
 			for i := range a.folderChecked {
 				a.folderChecked[i] = true
@@ -702,6 +709,24 @@ func (a *App) filteredFolderRows() []int {
 			cur := strings.ToLower(strings.ToValidUTF8(r.Entry.Rel, "\uFFFD"))
 			outName := strings.ToLower(r.Output)
 			if !strings.Contains(cur, q) && !strings.Contains(outName, q) {
+				continue
+			}
+		}
+		switch a.folderFilter {
+		case 1:
+			if !r.Changed || r.Skip || !r.Selected {
+				continue
+			}
+		case 2:
+			if len(r.Warnings) == 0 && !r.Skip {
+				continue
+			}
+		case 3:
+			if !r.Selected {
+				continue
+			}
+		case 4:
+			if !r.Skip {
 				continue
 			}
 		}
