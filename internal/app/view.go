@@ -357,7 +357,7 @@ func (a *App) folderEncodingCard(c *ui.Context) {
 				}
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-				display.Text(c, "重命名方式", display.TextProps{FontSize: 12, Type: display.TextSecondary})
+				display.Text(c, "已有同名文件时", display.TextProps{FontSize: 12, Type: display.TextSecondary})
 				selectMenuLabeled(c, &a.folderConflict, folderConflictOptions(), 280, "", func(v string) {
 					a.folderConflict = v
 					a.rebuildFolder()
@@ -504,8 +504,8 @@ func (a *App) folderEntrySourceSelect(c *ui.Context, idx int, r folder.Row, widt
 
 func folderConflictOptions() []field.SelectOption {
 	return []field.SelectOption{
-		{Value: "rename", Label: "重名时保留两者"},
-		{Value: "skip", Label: "重名时跳过"},
+		{Value: "rename", Label: "保留两者，此文件重命名"},
+		{Value: "skip", Label: "跳过此文件"},
 	}
 }
 
