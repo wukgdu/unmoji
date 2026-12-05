@@ -30,7 +30,8 @@ func (a *App) View(c *ui.Context) {
 	theme.Apply(c)
 	tk := theme.TokensOf(c)
 
-	ui.Column(c).Fill().Background(tk.BgLayout).Children(func() {
+	root := ui.Column(c).Fill().Background(tk.BgLayout)
+	root.Children(func() {
 		a.header(c)
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(16, 20).Gap(12).Children(func() {
 			switch {
@@ -55,6 +56,7 @@ func (a *App) View(c *ui.Context) {
 		}
 		a.footer(c)
 	})
+	a.acceptDroppedFiles(c, root, false)
 	a.modals(c)
 	if a.conflictCh != nil && !a.showConflict {
 		a.answerConflict(extract.DecisionCancel, false)
@@ -144,24 +146,28 @@ func (a *App) dropZone(c *ui.Context, height float32) {
 			for i, f := range files {
 				paths[i] = f.Path
 			}
-			a.openDropped(paths)
+			a.OpenDropped(paths)
 		},
 	}, nil)
-	a.acceptDroppedFiles(c, zone)
+	a.acceptDroppedFiles(c, zone, true)
 	zone.Height(height).FillWidth()
 }
 
 // acceptDroppedFiles takes files dropped from any file manager. MyGo's
 // DroppedFiles path accepts copy only, but Peony on Kylin V10 advertises
-// move alone, so it used to show a no-drop cursor over Unmoji.
-func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element) {
+// move alone, so it used to show a no-drop cursor over Unmoji. The root
+// view calls this without highlight, so a drop anywhere in the window
+// works; the zone highlights while files are over it.
+func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element, highlight bool) {
 	opts := transfer.DropOptions{
 		Formats:    []transfer.Format{transfer.FileList, transfer.URIList},
 		Operations: transfer.Copy | transfer.Move,
 	}
-	if _, over := ui.DataDragOver(e, opts); over {
-		tk := theme.TokensOf(c)
-		e.Border(2, tk.TextTertiary).BorderStyle(ui.BorderDashed).Background(tk.FillTertiary)
+	if highlight {
+		if _, over := ui.DataDragOver(e, opts); over {
+			tk := theme.TokensOf(c)
+			e.Border(2, tk.TextTertiary).BorderStyle(ui.BorderDashed).Background(tk.FillTertiary)
+		}
 	}
 	drop, ok := ui.DropData(e, opts)
 	if !ok {
@@ -171,12 +177,12 @@ func (a *App) acceptDroppedFiles(c *ui.Context, e ui.Element) {
 	if err != nil {
 		return
 	}
-	a.openDropped(paths)
+	a.OpenDropped(paths)
 }
 
-// openDropped opens the first dropped archive, or the first file so the
+// OpenDropped opens the first dropped archive, or the first file so the
 // format check can explain why it cannot be read.
-func (a *App) openDropped(paths []string) {
+func (a *App) OpenDropped(paths []string) {
 	for _, p := range paths {
 		if p != "" && archive.IsArchiveExt(p) {
 			a.Open(p)

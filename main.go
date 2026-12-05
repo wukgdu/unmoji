@@ -73,10 +73,7 @@ func main() {
 		})
 		a.SetWindow(win)
 		win.OnFileDrop(func(e *mygo.FileDropEvent) {
-			for _, path := range e.Paths {
-				a.Open(path)
-				return
-			}
+			a.OpenDropped(e.Paths)
 		})
 		if len(os.Args) > 1 {
 			a.Open(os.Args[1])
