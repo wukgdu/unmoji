@@ -18,7 +18,23 @@
 - [原理](docs/原理.md)：压缩包内部结构、文件名编码、解压流程与压缩原理。
 - [检测方法](docs/检测方法.md)：压缩包格式检测与文件名编码检测的实现细节。
 
-## 运行
+## 安装运行
+
+根据操作系统和架构选择安装包。安装后可在应用菜单里打开 `Unmoji`，或在 Linux 终端运行 `unmoji`。
+
+使用 `install.sh` 安装时，`unmoji` 位于 `~/.local/bin`，需要该目录在 `PATH` 中。
+
+Linux 上安装 deb/rpm 或运行 `build/linux-amd64/install.sh` 后，系统启动器、任务栏和全局菜单才会稳定显示应用图标。
+
+打开界面后，在“压缩包”模式中拖入或选择压缩包；或切换到“文件夹”模式，拖入或选择文件夹。如果文件夹本身的名称也需要修复，请选择它的上层文件夹，让该文件夹出现在预览列表里。
+
+Linux 上也可以直接打开一个压缩包：
+
+```bash
+unmoji /path/to/archive.zip
+```
+
+## 开发运行
 
 ```bash
 go run .
@@ -45,10 +61,6 @@ go tool mygo build
 产物写入 `build/`（每个平台一个目录）。`mygo.json` 描述应用名、标识符、版本、图标、文件关联和 Linux 打包信息；`resources/icon.png` 是应用图标。
 
 Linux 原生 UI 需要 GTK 3，`linux.webview` 已设为 `false`，因此打包出的 Debian/RPM 包不会依赖 WebKitGTK。Windows 无需 WebView2。
-
-安装 deb/rpm 或运行 `build/linux-amd64/install.sh` 后，系统启动器、任务栏和全局菜单才会稳定显示应用图标。
-
-安装后可在应用菜单里打开 `Unmoji`，或在终端运行 `unmoji`。使用 `install.sh` 安装时，`unmoji` 位于 `~/.local/bin`，需要该目录在 `PATH` 中。
 
 ## 渲染设置
 
