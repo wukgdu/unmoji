@@ -185,7 +185,7 @@ go tool mygo vet .
 
 测试只使用代码生成、`internal/archive/testdata/` 中的小体积 fixture 或根目录 `testdata/` 下生成的 fixture，不读取用户文件。
 
-Linux CI 会安装 `p7zip-full`、运行 `go run scripts/gen-testdata.go`，并设置 `UNMOJI_REQUIRE_FIXTURES=1`，缺少 fixture 时直接失败而不是静默跳过。
+Linux CI 会安装 `p7zip-full`、运行 `go run scripts/gen-testdata.go`，并设置 `UNMOJI_REQUIRE_FIXTURES=1`，缺少 fixture 时直接失败而不是静默跳过。CI 还会运行 `govulncheck ./...` 检查依赖中的已知漏洞。
 
 ## 本地测试数据
 

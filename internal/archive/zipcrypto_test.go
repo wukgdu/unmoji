@@ -49,6 +49,9 @@ func TestEncryptedZIP(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer a.Close()
+			if _, ok := a.(*encryptedZIPArchive); !ok {
+				t.Fatalf("encrypted ZIP opened as %T, want *encryptedZIPArchive", a)
+			}
 			if len(a.Entries()) != 1 || !a.Entries()[0].Encrypted {
 				t.Fatalf("entries = %+v, want one encrypted entry", a.Entries())
 			}

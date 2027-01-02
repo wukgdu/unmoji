@@ -57,6 +57,10 @@ jobs:
           go vet ./...
           go tool mygo vet .
 
+      - name: Vulnerability scan
+        if: matrix.name == 'Linux'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
       - name: Install NSIS for the Windows installers
         if: matrix.name == 'Windows' && runner.os == 'Linux'
         run: |

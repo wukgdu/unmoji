@@ -53,6 +53,9 @@ func TestZIPKeepsRawGBKName(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer a.Close()
+		if _, ok := a.(*zipArchive); !ok {
+			t.Fatalf("plain ZIP opened as %T, want *zipArchive", a)
+		}
 		ents := a.Entries()
 		if len(ents) != 1 {
 			t.Fatalf("entries = %d, want 1", len(ents))
