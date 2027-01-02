@@ -475,41 +475,47 @@ func (a *App) setFormat(id string) {
 	a.formatLoading = true
 	a.loadErr = ""
 	path, password := a.archivePath, a.password
+	finish := func(ar archive.Archive, err error) {
+		if seq != a.formatSeq {
+			if err == nil {
+				_ = ar.Close()
+			}
+			return
+		}
+		a.formatLoading = false
+		if err != nil {
+			// Keep the failed choice visible so the menu shows what was
+			// tried; the archive and preview stay on the last good format.
+			a.formatChoice = string(f)
+			a.loadErr = "切换格式失败，仍显示之前读取的内容：" + friendlyOpenError(err, f)
+			return
+		}
+		old := a.ar
+		a.ar = ar
+		a.format = f
+		a.formatChoice = string(f)
+		_ = old.Close()
+		a.entries = ar.Entries()
+		a.entryEnc = map[int]encoding.ID{}
+		a.entrySelect = map[int]*string{}
+		a.treeCollapsed = map[string]bool{}
+		a.destChecked = ""
+		a.confirmRisks = false
+		a.checked = make([]bool, len(a.entries))
+		for i := range a.checked {
+			a.checked[i] = true
+		}
+		a.loadErr = ""
+		a.detectAndRebuild()
+	}
+	if a.win == nil {
+		ar, err := archive.Open(path, f, archive.OpenOptions{Password: password})
+		finish(ar, err)
+		return
+	}
 	go func() {
 		ar, err := archive.Open(path, f, archive.OpenOptions{Password: password})
-		a.update(func() {
-			if seq != a.formatSeq {
-				if err == nil {
-					_ = ar.Close()
-				}
-				return
-			}
-			a.formatLoading = false
-			if err != nil {
-				// Keep the failed choice visible so the menu shows what was
-				// tried; the archive and preview stay on the last good format.
-				a.formatChoice = string(f)
-				a.loadErr = "切换格式失败，仍显示之前读取的内容：" + friendlyOpenError(err, f)
-				return
-			}
-			old := a.ar
-			a.ar = ar
-			a.format = f
-			a.formatChoice = string(f)
-			_ = old.Close()
-			a.entries = ar.Entries()
-			a.entryEnc = map[int]encoding.ID{}
-			a.entrySelect = map[int]*string{}
-			a.treeCollapsed = map[string]bool{}
-			a.destChecked = ""
-			a.confirmRisks = false
-			a.checked = make([]bool, len(a.entries))
-			for i := range a.checked {
-				a.checked[i] = true
-			}
-			a.loadErr = ""
-			a.detectAndRebuild()
-		})
+		a.update(func() { finish(ar, err) })
 	}()
 }
 
