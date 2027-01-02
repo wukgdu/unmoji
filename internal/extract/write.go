@@ -59,6 +59,13 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 		rep.Elapsed = time.Since(start)
 		return rep
 	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		rep.Errors = append(rep.Errors, ItemError{Path: dest, Err: err})
+		rep.Elapsed = time.Since(start)
+		return rep
+	}
+	defer root.Close()
 
 	var totalBytes int64
 	var totalFiles int
@@ -106,26 +113,29 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 		if r.Skip {
 			continue
 		}
-		full, err := targetPath(dest, r.DiskName)
+		rel, err := cleanRel(r.DiskName)
 		if err != nil {
 			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
 			continue
 		}
+		display := filepath.Join(dest, rel)
 		if r.Entry.IsDir {
-			if err := os.MkdirAll(full, 0o755); err != nil {
+			if err := root.MkdirAll(rel, 0o755); err != nil {
 				rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
 				continue
 			}
 			rep.Dirs++
-			dirs = append(dirs, dirMeta{full, r.Entry.Mode.Perm(), r.Entry.ModTime})
+			dirs = append(dirs, dirMeta{rel, r.Entry.Mode.Perm(), r.Entry.ModTime})
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
-			continue
+		if parent := filepath.Dir(rel); parent != "." {
+			if err := root.MkdirAll(parent, 0o755); err != nil {
+				rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
+				continue
+			}
 		}
 
-		final, renamed, err := resolveExisting(full, opt.Conflict, r.Entry.IsDir, opt.Resolve)
+		final, renamed, err := resolveExisting(root, rel, display, opt.Conflict, r.Entry.IsDir, opt.Resolve)
 		if errors.Is(err, ErrConflictCanceled) {
 			rep.Canceled = true
 			break
@@ -143,7 +153,7 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 		}
 
 		if r.IsLink {
-			if err := writeSymlink(ar, r.Entry, final); err != nil {
+			if err := writeSymlink(root, ar, r.Entry, final); err != nil {
 				rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
 				continue
 			}
@@ -158,7 +168,7 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
 			continue
 		}
-		n, err := writeFile(ctx, rc, final, r.Entry, opt)
+		n, err := writeFile(ctx, root, rc, final, r.Entry, opt)
 		rc.Close()
 		if err != nil {
 			rep.Errors = append(rep.Errors, ItemError{Path: r.Output, Err: err})
@@ -177,10 +187,10 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 	})
 	for _, d := range dirs {
 		if opt.PreservePerms {
-			_ = os.Chmod(d.path, safeMode(d.mode, true))
+			_ = root.Chmod(d.path, safeMode(d.mode, true))
 		}
 		if opt.PreserveTimes && !d.mod.IsZero() {
-			_ = os.Chtimes(d.path, d.mod, d.mod)
+			_ = root.Chtimes(d.path, d.mod, d.mod)
 		}
 	}
 	report("")
@@ -188,26 +198,29 @@ func Run(ctx context.Context, ar archive.Archive, rows []Row, dest string, opt O
 	return rep
 }
 
-func targetPath(dest, rel string) (string, error) {
+// cleanRel turns an archive output path into a clean relative path under the
+// destination root.
+func cleanRel(rel string) (string, error) {
 	if rel == "" {
 		return "", ErrUnsafePath
 	}
-	full := filepath.Join(dest, filepath.FromSlash(rel))
-	check, err := filepath.Rel(dest, full)
-	if err != nil {
+	rel = filepath.FromSlash(rel)
+	if filepath.IsAbs(rel) || filepath.VolumeName(rel) != "" {
 		return "", ErrUnsafePath
 	}
-	if check == ".." || strings.HasPrefix(check, ".."+string(os.PathSeparator)) {
+	clean := filepath.Clean(rel)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
 		return "", ErrUnsafePath
 	}
-	return full, nil
+	return clean, nil
 }
 
-// resolveExisting applies the conflict policy. A nil path means skip.
-func resolveExisting(full string, policy ConflictPolicy, isDir bool, resolve func(string) Decision) (string, bool, error) {
-	_, err := os.Lstat(full)
+// resolveExisting applies the conflict policy. A nil path means skip. rel is
+// relative to root; display is the full path shown to the user.
+func resolveExisting(root *os.Root, rel, display string, policy ConflictPolicy, isDir bool, resolve func(string) Decision) (string, bool, error) {
+	_, err := root.Lstat(rel)
 	if os.IsNotExist(err) {
-		return full, false, nil
+		return rel, false, nil
 	}
 	if err != nil {
 		return "", false, err
@@ -216,9 +229,9 @@ func resolveExisting(full string, policy ConflictPolicy, isDir bool, resolve fun
 		if resolve == nil {
 			policy = Rename
 		} else {
-			switch resolve(full) {
+			switch resolve(display) {
 			case DecisionOverwrite:
-				return full, false, nil
+				return rel, false, nil
 			case DecisionSkip:
 				return "", false, nil
 			case DecisionCancel:
@@ -232,10 +245,10 @@ func resolveExisting(full string, policy ConflictPolicy, isDir bool, resolve fun
 	case Skip:
 		return "", false, nil
 	case Overwrite:
-		return full, false, nil
+		return rel, false, nil
 	default:
-		dir := filepath.Dir(full)
-		base := filepath.Base(full)
+		dir := filepath.Dir(rel)
+		base := filepath.Base(rel)
 		ext := ""
 		if !isDir {
 			ext = filepath.Ext(base)
@@ -243,26 +256,30 @@ func resolveExisting(full string, policy ConflictPolicy, isDir bool, resolve fun
 		}
 		for n := 1; n < 10000; n++ {
 			candidate := filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, n, ext))
-			if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+			if _, err := root.Lstat(candidate); os.IsNotExist(err) {
 				return candidate, true, nil
 			}
 		}
-		return "", false, fmt.Errorf("too many name conflicts: %s", full)
+		return "", false, fmt.Errorf("too many name conflicts: %s", display)
 	}
 }
 
-func writeFile(ctx context.Context, r io.Reader, final string, e archive.Entry, opt Options) (int64, error) {
+func writeFile(ctx context.Context, root *os.Root, r io.Reader, final string, e archive.Entry, opt Options) (int64, error) {
 	dir := filepath.Dir(final)
-	tmp, err := os.CreateTemp(dir, ".unmoji-part-*")
-	if err != nil {
-		return 0, err
+	var tmp *os.File
+	var tmpName string
+	for n := 0; ; n++ {
+		name := filepath.Join(dir, fmt.Sprintf(".unmoji-part-%d-%d", os.Getpid(), n))
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			tmp, tmpName = f, name
+			break
+		}
+		if !os.IsExist(err) {
+			return 0, err
+		}
 	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return 0, err
-	}
+	defer func() { _ = root.Remove(tmpName) }()
 	buf := make([]byte, 128*1024)
 	var written int64
 	for {
@@ -290,22 +307,22 @@ func writeFile(ctx context.Context, r io.Reader, final string, e archive.Entry, 
 		return written, err
 	}
 	if opt.PreservePerms {
-		_ = os.Chmod(tmpName, safeMode(e.Mode.Perm(), false))
+		_ = root.Chmod(tmpName, safeMode(e.Mode.Perm(), false))
 	}
 	if opt.PreserveTimes && !e.ModTime.IsZero() {
-		_ = os.Chtimes(tmpName, e.ModTime, e.ModTime)
+		_ = root.Chtimes(tmpName, e.ModTime, e.ModTime)
 	}
-	if err := os.Rename(tmpName, final); err != nil {
+	if err := root.Rename(tmpName, final); err != nil {
 		// On Windows, rename cannot replace an existing file.
-		_ = os.Remove(final)
-		if err2 := os.Rename(tmpName, final); err2 != nil {
+		_ = root.Remove(final)
+		if err2 := root.Rename(tmpName, final); err2 != nil {
 			return written, err
 		}
 	}
 	return written, nil
 }
 
-func writeSymlink(ar archive.Archive, e archive.Entry, final string) error {
+func writeSymlink(root *os.Root, ar archive.Archive, e archive.Entry, final string) error {
 	target := e.LinkTarget
 	if target == "" {
 		rc, err := ar.Open(e.Index)
@@ -319,7 +336,7 @@ func writeSymlink(ar archive.Archive, e archive.Entry, final string) error {
 		}
 		target = string(b)
 	}
-	if filepath.IsAbs(target) {
+	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" {
 		return fmt.Errorf("symlink target is absolute: %s", target)
 	}
 	resolved := filepath.Join(filepath.Dir(final), target)
@@ -327,8 +344,8 @@ func writeSymlink(ar archive.Archive, e archive.Entry, final string) error {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return fmt.Errorf("symlink target escapes destination: %s", target)
 	}
-	_ = os.Remove(final)
-	return os.Symlink(target, final)
+	_ = root.Remove(final)
+	return root.Symlink(target, final)
 }
 
 func safeMode(m os.FileMode, isDir bool) os.FileMode {
