@@ -42,45 +42,6 @@
       ],
       "name": "GZIP 压缩文件",
       "mimeType": "application/gzip"
-    },
-    {
-      "ext": [
-        "bz2",
-        "tbz",
-        "tbz2"
-      ],
-      "name": "BZIP2 压缩文件",
-      "mimeType": "application/x-bzip2"
-    },
-    {
-      "ext": [
-        "xz",
-        "txz"
-      ],
-      "name": "XZ 压缩文件",
-      "mimeType": "application/x-xz"
-    },
-    {
-      "ext": [
-        "zst",
-        "tzst"
-      ],
-      "name": "Zstandard 压缩文件",
-      "mimeType": "application/zstd"
-    },
-    {
-      "ext": [
-        "lz4"
-      ],
-      "name": "LZ4 压缩文件",
-      "mimeType": "application/x-lz4"
-    },
-    {
-      "ext": [
-        "br"
-      ],
-      "name": "Brotli 压缩文件",
-      "mimeType": "application/x-brotli"
     }
   ],
   "linux": {

@@ -1119,9 +1119,8 @@ func archiveFilters() []mygo.FileFilter {
 		{
 			Name: "压缩包",
 			Extensions: []string{
-				"zip", "zipx", "rar", "7z", "tar", "tgz", "gz", "bz2", "tbz",
-				"tbz2", "xz", "txz", "zst", "tzst", "lz4", "br", "jar", "apk",
-				"docx", "xlsx", "pptx", "epub",
+				"zip", "zipx", "rar", "7z", "tar", "tgz", "gz",
+				"jar", "apk", "docx", "xlsx", "pptx", "epub",
 			},
 			MIMETypes: []string{
 				"application/zip", "application/x-zip-compressed",
@@ -1129,10 +1128,6 @@ func archiveFilters() []mygo.FileFilter {
 				"application/x-7z-compressed",
 				"application/x-tar", "application/x-compressed-tar",
 				"application/gzip", "application/x-gzip",
-				"application/x-bzip2", "application/x-bzip",
-				"application/x-xz",
-				"application/zstd", "application/x-zstd",
-				"application/x-lz4", "application/x-brotli",
 			},
 		},
 		{Name: "所有文件", Extensions: []string{"*"}},
