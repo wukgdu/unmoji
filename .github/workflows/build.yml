@@ -83,9 +83,58 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  cli:
+    name: CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build CLI archives
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
+          mkdir -p cli-dist
+          tmp="$(mktemp -d)"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            binary="unmoji-cli"
+            if [ "$goos" = "windows" ]; then
+              binary="unmoji-cli.exe"
+            fi
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath \
+              -ldflags "-s -w -X main.version=${version}" \
+              -o "$tmp/$binary" ./cmd/unmoji-cli
+            if [ "$goos" = "windows" ]; then
+              (cd "$tmp" && zip -q -9 "$OLDPWD/cli-dist/unmoji-cli-${version}-${goos}-${goarch}.zip" "$binary")
+            else
+              tar -czf "cli-dist/unmoji-cli-${version}-${goos}-${goarch}.tar.gz" -C "$tmp" "$binary"
+            fi
+            rm -f "$tmp/$binary"
+          done
+          rm -rf "$tmp"
+          ls -l cli-dist
+
+      - name: Upload CLI artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: CLI
+          path: cli-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish release
-    needs: build
+    needs: [build, cli]
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}

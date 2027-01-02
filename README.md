@@ -34,6 +34,29 @@ Linux 上也可以直接打开一个压缩包：
 unmoji /path/to/archive.zip
 ```
 
+## 命令行版本
+
+同一套核心逻辑还提供 `unmoji-cli`，不依赖 MyGo、GTK 或桌面环境，适合服务器、SSH 和自动化脚本：
+
+```bash
+go build -o unmoji-cli ./cmd/unmoji-cli
+
+unmoji-cli inspect archive.zip
+unmoji-cli extract archive.zip --output ./out
+unmoji-cli scan ./parent
+unmoji-cli fix ./parent --dry-run
+unmoji-cli fix ./parent
+```
+
+- `inspect` / `scan` 只预览，不写文件；
+- `extract` 默认使用修复后的名字解压，支持 `--conflict rename|overwrite|skip|ask`、`--only-changed`、`--yes`；
+- `fix` 原地重命名，支持 `--no-recursive`（只处理当前层级）、`--conflict rename|skip` 和 `--dry-run`；
+- 密码通过 `--password-file` 传入，`--password-file -` 从标准输入读取，避免密码出现在进程列表中；
+- 所有命令都支持 `--json`，便于脚本处理；
+- 文件夹命令和 GUI 一样目前只支持 Linux。
+
+`unmoji-cli <命令> -h` 可以查看具体选项。
+
 ## 开发运行
 
 ```bash
@@ -59,6 +82,14 @@ go tool mygo build
 ```
 
 产物写入 `build/`（每个平台一个目录）。`mygo.json` 描述应用名、标识符、版本、图标、文件关联和 Linux 打包信息；`resources/icon.png` 是应用图标。
+
+命令行版本：
+
+```bash
+go build ./cmd/unmoji-cli
+```
+
+发布时 CI 会同时构建 MyGo GUI 安装包和 `unmoji-cli` 的 Linux/Windows/macOS 二进制压缩包。
 
 Linux 原生 UI 需要 GTK 3，`linux.webview` 已设为 `false`，因此打包出的 Debian/RPM 包不会依赖 WebKitGTK。Windows 无需 WebView2。
 
@@ -132,6 +163,8 @@ CP949（韩文）
 
 | 能力 | 状态 |
 | --- | --- |
+| MyGo 桌面版 | ✅ |
+| CLI 命令行版（Linux / Windows / macOS） | ✅ |
 | 拖放 / 文件选择 | ✅ |
 | 文件夹模式（Linux） | ✅ 原地重命名，不改文件内容 |
 | 文件夹递归扫描 | ✅ 可选包含子目录 |
@@ -169,11 +202,14 @@ CP949（韩文）
 ## 目录
 
 ```
-main.go                    应用启动、窗口、拖放、命令行参数
-internal/app/              状态、打开/检测/解压流程、Lobe UI
+main.go                    MyGo 桌面版入口、窗口、拖放
+cmd/unmoji-cli/            命令行版入口（inspect / extract / scan / fix）
+internal/app/              MyGo 界面状态与视图
+internal/service/          桌面版与 CLI 共用的检测、规划、安全与目标检查
 internal/archive/          格式识别与读取适配（ZIP/TAR/GZ/RAR/7Z）
 internal/encoding/         编码注册、解码、自动检测
 internal/extract/          路径清洗、冲突计划、流式写入、元数据
+internal/folder/           文件夹扫描、重命名计划与应用
 ```
 
 ## 测试
