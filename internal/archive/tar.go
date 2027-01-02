@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"unmoji/internal/platform"
 )
 
 type tarArchive struct {
@@ -79,6 +81,60 @@ func openTAR(path string, compressed bool) (Archive, error) {
 	return a, nil
 }
 
+const (
+	// maxSpoolBytes caps how much uncompressed GZ/TAR.GZ data is written to a
+	// temporary file before the user confirms extraction.
+	maxSpoolBytes    = int64(1 << 30)
+	tempReserveBytes = uint64(128 << 20)
+)
+
+// tempSpoolLimit returns how much compressed data may be expanded into the
+// temp directory, leaving a reserve of free space.
+func tempSpoolLimit() int64 {
+	limit := maxSpoolBytes
+	if free, err := platform.FreeSpace(os.TempDir()); err == nil {
+		if free <= tempReserveBytes {
+			return 0
+		}
+		avail := free - tempReserveBytes
+		if avail < uint64(limit) {
+			limit = int64(avail)
+		}
+	}
+	return limit
+}
+
+// spoolReader copies gz into a temp file while enforcing limit. The returned
+// file is positioned at offset 0; callers own it and its path.
+func spoolReader(gz io.Reader, prefix string, limit int64) (*os.File, string, int64, error) {
+	if limit <= 0 {
+		return nil, "", 0, ErrArchiveTooLarge
+	}
+	tmp, err := os.CreateTemp("", prefix)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	temp := tmp.Name()
+	n, err := io.Copy(tmp, io.LimitReader(gz, limit+1))
+	if err == nil && n > limit {
+		err = ErrArchiveTooLarge
+	}
+	closeErr := tmp.Close()
+	if err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(temp)
+		return nil, "", 0, err
+	}
+	data, err := os.Open(temp)
+	if err != nil {
+		_ = os.Remove(temp)
+		return nil, "", 0, err
+	}
+	return data, temp, n, nil
+}
+
 func openGZ(path string) (Archive, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -90,29 +146,13 @@ func openGZ(path string) (Archive, error) {
 		return nil, err
 	}
 	defer gz.Close()
-	tmp, err := os.CreateTemp("", "unmoji-gz-*")
+	data, temp, n, err := spoolReader(gz, "unmoji-gz-*", tempSpoolLimit())
 	if err != nil {
 		return nil, err
-	}
-	temp := tmp.Name()
-	n, err := io.Copy(tmp, gz)
-	closeErr := tmp.Close()
-	if err != nil {
-		_ = os.Remove(temp)
-		return nil, err
-	}
-	if closeErr != nil {
-		_ = os.Remove(temp)
-		return nil, closeErr
 	}
 	name := gz.Name
 	if name == "" {
 		name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	}
-	data, err := os.Open(temp)
-	if err != nil {
-		_ = os.Remove(temp)
-		return nil, err
 	}
 	mod := gz.ModTime
 	if mod.IsZero() {
@@ -147,23 +187,8 @@ func decompressGzip(path string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	defer gz.Close()
-	tmp, err := os.CreateTemp("", "unmoji-tar-*")
+	data, temp, _, err := spoolReader(gz, "unmoji-tar-*", tempSpoolLimit())
 	if err != nil {
-		return nil, "", err
-	}
-	temp := tmp.Name()
-	if _, err := io.Copy(tmp, gz); err != nil {
-		tmp.Close()
-		_ = os.Remove(temp)
-		return nil, "", err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(temp)
-		return nil, "", err
-	}
-	data, err := os.Open(temp)
-	if err != nil {
-		_ = os.Remove(temp)
 		return nil, "", err
 	}
 	return data, temp, nil

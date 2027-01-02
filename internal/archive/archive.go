@@ -48,6 +48,10 @@ var ErrBadPassword = errors.New("archive: incorrect password")
 // decrypt it.
 var ErrEncryptedUnsupported = errors.New("archive: encrypted archives of this format are not supported yet")
 
+// ErrArchiveTooLarge means a compressed stream would exceed the temporary
+// preview limit or the available temporary disk space.
+var ErrArchiveTooLarge = errors.New("archive: archive too large to preview")
+
 // OpenOptions are extra settings for Open.
 type OpenOptions struct {
 	Password string

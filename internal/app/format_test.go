@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -63,6 +64,17 @@ func newLoadedTGZApp(t *testing.T) *App {
 	return a
 }
 
+func waitFormat(t *testing.T, a *App) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for a.formatLoading && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if a.formatLoading {
+		t.Fatal("format switch did not finish")
+	}
+}
+
 func TestFormatSelectRecoversFromWrongChoice(t *testing.T) {
 	a := newLoadedTGZApp(t)
 	tt := ui.NewTester(a.View, 1200, 820)
@@ -74,6 +86,7 @@ func TestFormatSelectRecoversFromWrongChoice(t *testing.T) {
 	if err := tt.Click("ZIP"); err != nil {
 		t.Fatalf("choose ZIP: %v", err)
 	}
+	waitFormat(t, a)
 	tt.Frame()
 
 	if a.formatChoice != string(archive.ZIP) {
@@ -103,6 +116,7 @@ func TestFormatSelectRecoversFromWrongChoice(t *testing.T) {
 	if err := tt.Click("TAR.GZ / TGZ"); err != nil {
 		t.Fatalf("choose TAR.GZ / TGZ: %v", err)
 	}
+	waitFormat(t, a)
 	tt.Frame()
 
 	if a.formatChoice != string(archive.TARGZ) || a.format != archive.TARGZ {

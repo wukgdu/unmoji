@@ -564,6 +564,9 @@ func (a *App) fileCard(c *ui.Context) {
 			selectMenuLabeled(c, &a.formatChoice, formatOptions(), 128, "", func(v string) {
 				a.setFormat(v)
 			})
+			if a.formatLoading {
+				feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+			}
 			display.Tag(c, fmt.Sprintf("%d 个条目", len(a.entries)), display.TagProps{
 				Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
 			})

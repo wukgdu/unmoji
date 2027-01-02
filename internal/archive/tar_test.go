@@ -3,6 +3,7 @@ package archive
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,6 +103,35 @@ func TestTARKeepsRawNames(t *testing.T) {
 	n, _ := rc.Read(b)
 	if string(b[:n]) != "hello tar" {
 		t.Errorf("body = %q", b[:n])
+	}
+}
+
+func TestSpoolGzipLimit(t *testing.T) {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	if _, err := gw.Write(make([]byte, 4096)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gz, err := gzip.NewReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	data, temp, n, err := spoolReader(gz, "unmoji-test-*", 1024)
+	if !errors.Is(err, ErrArchiveTooLarge) {
+		if data != nil {
+			data.Close()
+		}
+		if temp != "" {
+			_ = os.Remove(temp)
+		}
+		t.Fatalf("spoolReader = (%v, %q, %d, %v), want ErrArchiveTooLarge", data, temp, n, err)
+	}
+	if data != nil || temp != "" || n != 0 {
+		t.Fatalf("spoolReader returned data on limit error: data=%v temp=%q n=%d", data, temp, n)
 	}
 }
 

@@ -39,10 +39,12 @@ type App struct {
 	iconPNG []byte
 	icon    ui.ImageSource
 
-	openSeq     int
-	pendingOpen string
-	loading     bool
-	loadErr     string
+	openSeq       int
+	formatSeq     int
+	pendingOpen   string
+	loading       bool
+	formatLoading bool
+	loadErr       string
 
 	archivePath  string
 	format       archive.Format
@@ -286,6 +288,8 @@ func (a *App) open(path, password string) {
 	if a.extracting {
 		return
 	}
+	a.formatSeq++
+	a.formatLoading = false
 	info, err := os.Stat(path)
 	if err != nil {
 		a.loadErr = err.Error()
@@ -380,6 +384,9 @@ func (a *App) open(path, password string) {
 }
 
 func friendlyOpenError(err error, format archive.Format) string {
+	if errors.Is(err, archive.ErrArchiveTooLarge) {
+		return "GZ/TAR.GZ 解压后超过临时预览上限（1 GiB），或临时目录空间不足。"
+	}
 	if errors.Is(err, archive.ErrUnsupported) {
 		if format == archive.Unknown || format == "" {
 			return "不支持解压此格式。请确认文件是否为有效的压缩包。"
@@ -435,6 +442,8 @@ func (a *App) setFormat(id string) {
 	if a.ar == nil || a.extracting {
 		return
 	}
+	a.formatSeq++
+	seq := a.formatSeq
 	f := archive.Format(id)
 	if f == archive.Unknown {
 		f = archive.Detect(a.archivePath)
@@ -444,33 +453,49 @@ func (a *App) setFormat(id string) {
 		// so the user can return to the working preview.
 		a.formatChoice = string(a.format)
 		a.loadErr = ""
+		a.formatLoading = false
 		return
 	}
-	ar, err := archive.Open(a.archivePath, f, archive.OpenOptions{Password: a.password})
-	if err != nil {
-		// Keep the failed choice visible so the menu shows what was tried;
-		// the archive and its preview stay on the last format that opened.
-		a.formatChoice = string(f)
-		a.loadErr = "切换格式失败，仍显示之前读取的内容：" + friendlyOpenError(err, f)
-		return
-	}
-	old := a.ar
-	a.ar = ar
-	a.format = f
 	a.formatChoice = string(f)
-	_ = old.Close()
-	a.entries = ar.Entries()
-	a.entryEnc = map[int]encoding.ID{}
-	a.entrySelect = map[int]*string{}
-	a.treeCollapsed = map[string]bool{}
-	a.destChecked = ""
-	a.confirmRisks = false
-	a.checked = make([]bool, len(a.entries))
-	for i := range a.checked {
-		a.checked[i] = true
-	}
+	a.formatLoading = true
 	a.loadErr = ""
-	a.detectAndRebuild()
+	path, password := a.archivePath, a.password
+	go func() {
+		ar, err := archive.Open(path, f, archive.OpenOptions{Password: password})
+		a.update(func() {
+			if seq != a.formatSeq {
+				if err == nil {
+					_ = ar.Close()
+				}
+				return
+			}
+			a.formatLoading = false
+			if err != nil {
+				// Keep the failed choice visible so the menu shows what was
+				// tried; the archive and preview stay on the last good format.
+				a.formatChoice = string(f)
+				a.loadErr = "切换格式失败，仍显示之前读取的内容：" + friendlyOpenError(err, f)
+				return
+			}
+			old := a.ar
+			a.ar = ar
+			a.format = f
+			a.formatChoice = string(f)
+			_ = old.Close()
+			a.entries = ar.Entries()
+			a.entryEnc = map[int]encoding.ID{}
+			a.entrySelect = map[int]*string{}
+			a.treeCollapsed = map[string]bool{}
+			a.destChecked = ""
+			a.confirmRisks = false
+			a.checked = make([]bool, len(a.entries))
+			for i := range a.checked {
+				a.checked[i] = true
+			}
+			a.loadErr = ""
+			a.detectAndRebuild()
+		})
+	}()
 }
 
 // formatMismatch reports that the menu shows a format whose archive could
