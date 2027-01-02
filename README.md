@@ -89,6 +89,14 @@ go tool mygo build
 go build ./cmd/unmoji-cli
 ```
 
+也可以一次构建当前平台的桌面版和 CLI：
+
+```bash
+./scripts/build.sh
+```
+
+MyGo 桌面版产物在 `build/` 下，CLI 可执行文件是仓库根目录的 `unmoji-cli`。
+
 发布时 CI 会同时构建 MyGo GUI 安装包和 `unmoji-cli` 的 Linux/Windows/macOS 二进制压缩包。
 
 Linux 原生 UI 需要 GTK 3，`linux.webview` 已设为 `false`，因此打包出的 Debian/RPM 包不会依赖 WebKitGTK。Windows 无需 WebView2。

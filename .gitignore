@@ -4,3 +4,4 @@ design/
 /.mygo/
 mygo_windows_*.syso
 /unmoji
+/unmoji-cli
