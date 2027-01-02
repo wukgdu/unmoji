@@ -188,6 +188,7 @@ func New() *App {
 		},
 		folderState: folderState{
 			folderRecursive:     true,
+			folderFilter:        1,
 			folderSourceChoice:  string(encoding.Auto),
 			folderSourceEnc:     encoding.UTF8,
 			folderEntryEnc:      map[int]encoding.ID{},
@@ -655,9 +656,12 @@ func (a *App) ScanFolder(root string, keepUndo bool) {
 	if !keepUndo {
 		a.folderUndo = nil
 		a.folderUndoRoot = ""
+		// A newly selected folder starts on the "changed" filter so huge
+		// parent folders do not flood the preview with unrelated files.
+		a.folderFilter = 1
 	}
 	recursive := a.folderRecursive
-	go func() {
+	scan := func() {
 		entries, err := folder.Scan(root, recursive)
 		if err != nil {
 			a.update(func() {
@@ -693,7 +697,12 @@ func (a *App) ScanFolder(root string, keepUndo bool) {
 			a.folderErr = ""
 			a.rebuildFolder()
 		})
-	}()
+	}
+	if a.win == nil {
+		scan()
+		return
+	}
+	go scan()
 }
 
 // setFolderRecursive rescans the current folder with or without subfolders.

@@ -281,3 +281,29 @@ func TestFolderModeSwitch(t *testing.T) {
 		t.Fatalf("mode = %q, want archive", a.mode)
 	}
 }
+
+func TestFolderNewScanDefaultsToChangedFilter(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("folder mode is Linux-only")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "normal.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := New()
+	if a.folderFilter != 1 {
+		t.Fatalf("default folder filter = %d, want 1", a.folderFilter)
+	}
+	// Selecting a new folder resets a manual filter to "changed".
+	a.folderFilter = 3
+	a.ScanFolder(root, false)
+	if a.folderFilter != 1 {
+		t.Fatalf("filter after new scan = %d, want 1", a.folderFilter)
+	}
+	// Rescanning or refreshing the same folder keeps the user's filter.
+	a.folderFilter = 4
+	a.ScanFolder(root, true)
+	if a.folderFilter != 4 {
+		t.Fatalf("filter after refresh = %d, want 4", a.folderFilter)
+	}
+}
