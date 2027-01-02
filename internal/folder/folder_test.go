@@ -241,6 +241,9 @@ func TestLocalFolderFixture(t *testing.T) {
 	}
 	src := filepath.Join("..", "..", "testdata", "folder-gbk")
 	if _, err := os.Stat(src); err != nil {
+		if os.Getenv("UNMOJI_REQUIRE_FIXTURES") == "1" {
+			t.Fatalf("folder-gbk missing; run go run scripts/gen-testdata.go")
+		}
 		t.Logf("folder-gbk not generated; run go run scripts/gen-testdata.go")
 		return
 	}

@@ -29,6 +29,9 @@ func TestLocalFixtures(t *testing.T) {
 	for _, tc := range cases {
 		path := filepath.Join("..", "..", "testdata", tc.name)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if os.Getenv("UNMOJI_REQUIRE_FIXTURES") == "1" {
+				t.Fatalf("%s missing; run go run scripts/gen-testdata.go", tc.name)
+			}
 			t.Logf("%s not generated; run go run scripts/gen-testdata.go", tc.name)
 			continue
 		}

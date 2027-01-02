@@ -41,9 +41,17 @@ jobs:
           version="$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')"
           test "$TAG" = "v$version"
 
+      - name: Generate test fixtures
+        if: matrix.name == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+          go run scripts/gen-testdata.go
+
       - name: Test
         env:
           CGO_ENABLED: "0"
+          UNMOJI_REQUIRE_FIXTURES: ${{ matrix.name == 'Linux' && '1' || '' }}
         run: |
           go test ./...
           go vet ./...
