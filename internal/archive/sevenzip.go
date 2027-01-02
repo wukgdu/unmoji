@@ -1,28 +1,37 @@
 package archive
 
 import (
+	"errors"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/bodgit/sevenzip"
 )
 
 type sevenZipArchive struct {
-	r     *sevenzip.ReadCloser
-	ents  []Entry
-	files []*sevenzip.File
+	r        *sevenzip.ReadCloser
+	ents     []Entry
+	files    []*sevenzip.File
+	password string
+}
+
+func classify7zError(err error, password string) error {
+	var readErr *sevenzip.ReadError
+	if errors.As(err, &readErr) && readErr.Encrypted {
+		if password == "" {
+			return ErrPasswordRequired
+		}
+		return ErrBadPassword
+	}
+	return err
 }
 
 func open7z(path, password string) (Archive, error) {
 	r, err := sevenzip.OpenReaderWithPassword(path, password)
 	if err != nil {
-		if password == "" {
-			return nil, ErrPasswordRequired
-		}
-		return nil, err
+		return nil, classify7zError(err, password)
 	}
-	a := &sevenZipArchive{r: r, files: r.File}
+	a := &sevenZipArchive{r: r, files: r.File, password: password}
 	for i, f := range r.File {
 		mode := f.Mode()
 		link := LinkNone
@@ -61,12 +70,22 @@ func (a *sevenZipArchive) Open(index int) (io.ReadCloser, error) {
 	}
 	rc, err := a.files[index].Open()
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "password") {
-			return nil, ErrPasswordRequired
-		}
-		return nil, err
+		return nil, classify7zError(err, a.password)
 	}
-	return rc, nil
+	return &sevenZipReader{ReadCloser: rc, password: a.password}, nil
+}
+
+type sevenZipReader struct {
+	io.ReadCloser
+	password string
+}
+
+func (r *sevenZipReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		return n, classify7zError(err, r.password)
+	}
+	return n, err
 }
 
 func (a *sevenZipArchive) Close() error { return a.r.Close() }
