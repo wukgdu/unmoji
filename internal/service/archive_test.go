@@ -1,4 +1,4 @@
-package app
+package service
 
 import (
 	"strings"
@@ -9,7 +9,7 @@ import (
 )
 
 func TestDetectEntriesASCIICandidate(t *testing.T) {
-	det := detectEntries([]archive.Entry{
+	det := DetectArchiveEntries([]archive.Entry{
 		{RawName: []byte("README.md")},
 		{RawName: []byte("src/main.go")},
 	})
@@ -22,7 +22,7 @@ func TestDetectEntriesASCIICandidate(t *testing.T) {
 }
 
 func TestDetectEntriesUTF8AndASCII(t *testing.T) {
-	det := detectEntries([]archive.Entry{
+	det := DetectArchiveEntries([]archive.Entry{
 		{RawName: []byte("项目/报告.txt"), NameUTF8: true},
 		{RawName: []byte("README.md")},
 	})
@@ -39,7 +39,7 @@ func TestDetectEntriesUTF8AndASCII(t *testing.T) {
 
 func TestDetectEntriesUTF8AndGBK(t *testing.T) {
 	gbk, _ := encoding.Encode("项目/图片.jpg", encoding.GBK)
-	det := detectEntries([]archive.Entry{
+	det := DetectArchiveEntries([]archive.Entry{
 		{RawName: []byte("项目/报告.txt"), NameUTF8: true},
 		{RawName: gbk},
 	})

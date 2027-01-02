@@ -8,6 +8,7 @@ import (
 	"unmoji/internal/archive"
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
+	"unmoji/internal/service"
 	"unmoji/internal/settings"
 )
 
@@ -26,7 +27,7 @@ func TestSetEntryEncoding(t *testing.T) {
 func TestStartExtractBlocksOnSafety(t *testing.T) {
 	a := newLoadedApp(t)
 	a.destPath = t.TempDir()
-	a.stats.Bytes = maxTotalBytes + 1
+	a.stats.Bytes = service.MaxTotalBytes + 1
 	a.startExtract()
 	if a.extracting {
 		t.Fatal("extraction started despite the safety warning")

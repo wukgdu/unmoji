@@ -3,32 +3,10 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"unmoji/internal/extract"
 )
-
-func TestSafetyWarning(t *testing.T) {
-	if got := safetyWarning(10, 100, 100); got != "" {
-		t.Errorf("safe archive warned: %q", got)
-	}
-	if got := safetyWarning(maxEntries+1, 100, 100); !strings.Contains(got, "条目数") {
-		t.Errorf("entry warning = %q", got)
-	}
-	if got := safetyWarning(10, maxTotalBytes+1, 1); !strings.Contains(got, "总大小") {
-		t.Errorf("size warning = %q", got)
-	}
-	if got := safetyWarning(10, 2000, 1); !strings.Contains(got, "压缩比") {
-		t.Errorf("ratio warning = %q", got)
-	}
-}
-
-func TestConflicts(t *testing.T) {
-	if conflictPolicy("overwrite") != extract.Overwrite || conflictPolicy("skip") != extract.Skip || conflictPolicy("ask") != extract.Ask || conflictPolicy("rename") != extract.Rename {
-		t.Fatal("conflictPolicy mapping is wrong")
-	}
-}
 
 func TestRefreshDestConflicts(t *testing.T) {
 	dir := t.TempDir()

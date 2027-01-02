@@ -18,6 +18,7 @@ import (
 	"unmoji/internal/encoding"
 	"unmoji/internal/extract"
 	"unmoji/internal/folder"
+	"unmoji/internal/service"
 	"unmoji/internal/settings"
 )
 
@@ -353,7 +354,7 @@ func (a *App) open(path, password string) {
 			return
 		}
 		entries := ar.Entries()
-		det := detectEntries(entries)
+		det := service.DetectArchiveEntries(entries)
 		a.update(func() {
 			if seq != a.openSeq {
 				_ = ar.Close()
@@ -371,10 +372,7 @@ func (a *App) open(path, password string) {
 			a.formatChoice = string(format)
 			a.detection = det
 			a.sourceChoice = string(encoding.Auto)
-			a.sourceEnc = det.Best
-			if det.ASCIIOnly {
-				a.sourceEnc = encoding.UTF8
-			}
+			a.sourceEnc = service.ResolveSourceEncoding(det, encoding.Auto)
 			a.destEnc = string(encoding.UTF8)
 			a.entryEnc = map[int]encoding.ID{}
 			a.entrySelect = map[int]*string{}
@@ -413,15 +411,9 @@ func friendlyOpenError(err error, format archive.Format) string {
 }
 
 func (a *App) rebuild() {
-	src := a.sourceEnc
-	if src == "" || src == encoding.Auto {
-		src = a.detection.Best
-	}
-	if src == "" {
-		src = encoding.UTF8
-	}
-	rows, stats := extract.Build(a.entries, extract.Options{
-		Source:        src,
+	rows, stats := service.PlanArchive(a.entries, service.ArchivePlanOptions{
+		Detection:     a.detection,
+		Source:        a.sourceEnc,
 		Dest:          encoding.ID(a.destEnc),
 		Conflict:      extract.Rename,
 		PreserveTimes: a.preserveTimes,
@@ -444,10 +436,7 @@ func (a *App) rebuild() {
 func (a *App) setSourceChoice(id string) {
 	a.sourceChoice = id
 	if id == string(encoding.Auto) {
-		a.sourceEnc = a.detection.Best
-		if a.detection.ASCIIOnly {
-			a.sourceEnc = encoding.UTF8
-		}
+		a.sourceEnc = service.ResolveSourceEncoding(a.detection, encoding.Auto)
 	} else {
 		a.sourceEnc = encoding.ID(id)
 	}
@@ -527,72 +516,11 @@ func (a *App) formatMismatch() bool {
 }
 
 func (a *App) detectAndRebuild() {
-	det := detectEntries(a.entries)
+	det := service.DetectArchiveEntries(a.entries)
 	a.detection = det
 	a.sourceChoice = string(encoding.Auto)
-	a.sourceEnc = det.Best
-	if det.ASCIIOnly {
-		a.sourceEnc = encoding.UTF8
-	}
+	a.sourceEnc = service.ResolveSourceEncoding(det, encoding.Auto)
 	a.rebuild()
-}
-
-// detectEntries guesses the encoding for legacy names, while accounting for
-// entries the format already marked as UTF-8. A PAX TAR can mix a Unicode
-// entry with ASCII ones; looking only at the latter would wrongly report that
-// the whole archive is ASCII.
-func detectEntries(entries []archive.Entry) encoding.Result {
-	var raws [][]byte
-	hasUTF8 := false
-	hasNonASCII := false
-	for _, e := range entries {
-		if e.NameUTF8 || e.UnicodeName != "" {
-			hasUTF8 = true
-			if !isASCII(e.RawName) {
-				hasNonASCII = true
-			}
-			continue
-		}
-		raws = append(raws, e.RawName)
-		if !isASCII(e.RawName) {
-			hasNonASCII = true
-		}
-	}
-	if len(raws) == 0 {
-		if hasNonASCII {
-			return encoding.Result{
-				Best: encoding.UTF8, Confidence: 1,
-				Reason:     "文件名已是 UTF-8，无需转换",
-				Candidates: []encoding.Candidate{{ID: encoding.UTF8, Label: encoding.Label(encoding.UTF8), Score: 1}},
-			}
-		}
-		return encoding.Result{
-			Best: encoding.UTF8, Confidence: 1, ASCIIOnly: true,
-			Reason:     "文件名只包含 ASCII 字符，不存在多字节编码问题",
-			Candidates: []encoding.Candidate{{ID: encoding.UTF8, Label: "ASCII", Score: 1}},
-		}
-	}
-	det := encoding.Detect(raws)
-	if hasUTF8 && !det.ASCIIOnly {
-		det.Reason = "部分条目已是 UTF-8；其余按 " + encoding.Label(det.Best) + " 解码"
-	}
-	if det.ASCIIOnly && hasUTF8 && hasNonASCII {
-		det.ASCIIOnly = false
-		det.Best = encoding.UTF8
-		det.Confidence = 1
-		det.Reason = "部分条目已是 UTF-8；其余文件名是 ASCII"
-		det.Candidates = []encoding.Candidate{{ID: encoding.UTF8, Label: encoding.Label(encoding.UTF8), Score: 1}}
-	}
-	return det
-}
-
-func isASCII(b []byte) bool {
-	for _, c := range b {
-		if c >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 func (a *App) setDestination(id string) {
@@ -682,10 +610,7 @@ func (a *App) ScanFolder(root string, keepUndo bool) {
 			a.folderPlanner = folder.NewPlanner()
 			a.folderDetection = det
 			a.folderSourceChoice = string(encoding.Auto)
-			a.folderSourceEnc = det.Best
-			if det.ASCIIOnly || a.folderSourceEnc == "" {
-				a.folderSourceEnc = encoding.UTF8
-			}
+			a.folderSourceEnc = service.ResolveSourceEncoding(det, encoding.Auto)
 			a.folderEntryEnc = map[int]encoding.ID{}
 			a.folderEntrySelect = map[int]*string{}
 			a.folderTreeCollapsed = map[string]bool{}
@@ -805,10 +730,7 @@ func (a *App) startFolderBuild() {
 func (a *App) setFolderSourceChoice(id string) {
 	a.folderSourceChoice = id
 	if id == string(encoding.Auto) {
-		a.folderSourceEnc = a.folderDetection.Best
-		if a.folderDetection.ASCIIOnly || a.folderSourceEnc == "" {
-			a.folderSourceEnc = encoding.UTF8
-		}
+		a.folderSourceEnc = service.ResolveSourceEncoding(a.folderDetection, encoding.Auto)
 	} else {
 		a.folderSourceEnc = encoding.ID(id)
 	}
@@ -936,12 +858,7 @@ func (a *App) OpenCandidates(det *encoding.Result, apply func(encoding.ID)) {
 }
 
 func (a *App) hasEncrypted() bool {
-	for _, e := range a.entries {
-		if e.Encrypted {
-			return true
-		}
-	}
-	return false
+	return service.HasEncrypted(a.entries)
 }
 
 func (a *App) setAll(selected bool) {
@@ -1006,7 +923,7 @@ func (a *App) startExtract() {
 		a.showExtract = true
 		return
 	}
-	policy := conflictPolicy(a.conflict)
+	policy := service.ParseConflictPolicy(a.conflict)
 	if a.hasEncrypted() && a.password == "" {
 		a.loadErr = "这个压缩包已加密，请输入密码。"
 		a.showExtract = true
@@ -1132,16 +1049,7 @@ func (a *App) copyReport() {
 }
 
 func humanBytes(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for v := n / unit; v >= unit; v /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %cB", float64(n)/float64(div), "KMGTPE"[exp])
+	return service.HumanBytes(n)
 }
 
 func percent(p extract.Progress) float32 {
