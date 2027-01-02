@@ -1,14 +1,11 @@
 package app
 
 import (
-	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"unmoji/internal/extract"
@@ -158,49 +155,22 @@ func (a *App) treeCard(c *ui.Context) {
 				rowEl.Background(tk.FillQuaternary)
 			}
 			rowEl.Children(func() {
-				ui.Box(row.Context).Width(float32(n.depth) * 16).Shrink(0)
-				if n.dir {
-					all, any := a.treeSelection(n.path)
-					on := all
-					choice.Checkbox(row.Context.Key("dir:"+n.path), &on, "", choice.CheckboxProps{
-						Size: 16, Indeterminate: any && !all,
-					}).OnChange(func() { a.setTreeSelection(n.path, on) })
-					chevron := ui.ButtonBase(row.Context).Size(18, 18).Radius(4).Center()
-					icon := lucide.ChevronRight()
-					if !a.treeCollapsed[n.path] {
-						icon = lucide.ChevronDown()
-					}
-					chevron.Children(func() {
-						ui.Icon(row.Context, icon).FontSize(14).TextColor(tk.TextTertiary)
-					})
-					if chevron.Clicked() {
-						a.treeCollapsed[n.path] = !a.treeCollapsed[n.path]
-					}
-					ui.Icon(row.Context, lucide.Folder()).FontSize(16).TextColor(tk.TextSecondary)
-				} else {
-					choice.Checkbox(row.Context.Key(n.path), &a.checked[n.idx], "", choice.CheckboxProps{Size: 16}).
-						OnChange(func() { a.selDirty = true })
-					ui.Box(row.Context).Width(18).Shrink(0)
-					ui.Icon(row.Context, lucide.File()).FontSize(15).TextColor(tk.TextTertiary)
+				all, any := a.treeSelection(n.path)
+				var checked *bool
+				if !n.dir {
+					checked = &a.checked[n.idx]
 				}
-				name := ui.Text(row.Context, n.name).FontSize(13).SingleLine().Grow(1).MinWidth(0).Tooltip(n.path)
+				treeRowHeader(row.Context, tk, n, a.treeCollapsed, n.path, checked,
+					func() { a.selDirty = true }, all, any,
+					func(sel bool) { a.setTreeSelection(n.path, sel) }, false, r.Changed)
 				if n.dir {
-					name.TextColor(tk.Text).FontWeight(500)
-				} else {
-					name.TextColor(tk.Text)
-					if r.Changed {
-						name.TextColor(tk.Primary)
-					}
-				}
-				if n.dir {
-					ui.Text(row.Context, fmt.Sprintf("%d 项", n.count)).FontSize(11).TextColor(tk.TextTertiary)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(88)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(132)
 					ui.Text(row.Context, "—").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 				} else {
-					label, color := rowStatus(r, tk)
+					label, color := previewStatus(r.Selected, r.Skip, r.Changed, len(r.Warnings), tk)
 					ui.Text(row.Context, label).FontSize(12).TextColor(color).Width(56).SingleLine()
 					if a.destChecked == a.destPath && a.destExists[n.idx] && !r.Skip {
 						ui.Text(row.Context, "已存在").FontSize(12).TextColor(tk.Warning).Width(56).SingleLine()

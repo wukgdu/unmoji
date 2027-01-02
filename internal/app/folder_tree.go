@@ -1,13 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/choice"
 	"github.com/lobehub/lobe-mygo/pkg/layout"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 	"github.com/lobehub/lobe-mygo/pkg/theme"
 
 	"unmoji/internal/folder"
@@ -50,51 +47,21 @@ func (a *App) folderTreeCard(c *ui.Context) {
 				rowEl.Background(tk.FillQuaternary)
 			}
 			rowEl.Children(func() {
-				ui.Box(row.Context).Width(float32(n.depth) * 16).Shrink(0)
-				if n.dir {
-					all, any := a.folderTreeSelection(n.path)
-					on := all
-					choice.Checkbox(row.Context.Key("dir:"+n.path), &on, "", choice.CheckboxProps{
-						Size: 16, Indeterminate: any && !all,
-					}).OnChange(func() { a.setFolderTreeSelection(n.path, on) })
-					chevron := ui.ButtonBase(row.Context).Size(18, 18).Radius(4).Center()
-					icon := lucide.ChevronRight()
-					if !a.folderTreeCollapsed[n.path] {
-						icon = lucide.ChevronDown()
-					}
-					chevron.Children(func() {
-						ui.Icon(row.Context, icon).FontSize(14).TextColor(tk.TextTertiary)
-					})
-					if chevron.Clicked() {
-						a.folderTreeCollapsed[n.path] = !a.folderTreeCollapsed[n.path]
-					}
-					ui.Icon(row.Context, lucide.Folder()).FontSize(16).TextColor(tk.TextSecondary)
-				} else {
-					choice.Checkbox(row.Context.Key("file:"+n.path), &a.folderChecked[n.idx], "", choice.CheckboxProps{Size: 16}).
-						OnChange(func() { a.folderSelDirty = true })
-					ui.Box(row.Context).Width(18).Shrink(0)
-					icon := lucide.File()
-					if r.Entry.Link {
-						icon = lucide.Link()
-					}
-					ui.Icon(row.Context, icon).FontSize(15).TextColor(tk.TextTertiary)
+				all, any := a.folderTreeSelection(n.path)
+				var checked *bool
+				if !n.dir {
+					checked = &a.folderChecked[n.idx]
 				}
-				name := ui.Text(row.Context, n.name).FontSize(13).SingleLine().Grow(1).MinWidth(0).Tooltip(n.path)
+				treeRowHeader(row.Context, tk, n, a.folderTreeCollapsed, "file:"+n.path, checked,
+					func() { a.folderSelDirty = true }, all, any,
+					func(sel bool) { a.setFolderTreeSelection(n.path, sel) },
+					r.Entry.Link, r.Changed && !r.Skip && r.Selected)
 				if n.dir {
-					name.TextColor(tk.Text).FontWeight(500)
-				} else {
-					name.TextColor(tk.Text)
-					if r.Changed && !r.Skip && r.Selected {
-						name.TextColor(tk.Primary)
-					}
-				}
-				if n.dir {
-					ui.Text(row.Context, fmt.Sprintf("%d 项", n.count)).FontSize(11).TextColor(tk.TextTertiary)
 					ui.Text(row.Context, "—").FontSize(12).TextColor(tk.TextTertiary).Width(56)
 					ui.Text(row.Context, "目录").FontSize(12).TextColor(tk.TextTertiary).Width(64)
 					ui.Text(row.Context, "—").FontSize(11).TextColor(tk.TextTertiary).Width(140)
 				} else {
-					label, color := folderStatus(r, tk)
+					label, color := previewStatus(r.Selected, r.Skip, r.Changed, len(r.Warnings), tk)
 					ui.Text(row.Context, label).FontSize(12).TextColor(color).Width(56).SingleLine()
 					kind := "文件"
 					if r.Entry.Link {

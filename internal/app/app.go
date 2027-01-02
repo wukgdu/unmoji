@@ -34,11 +34,7 @@ const previewRowHeight float32 = 38
 
 // App is the single window's state. The view reads it on the main thread;
 // background work publishes changes with Window.Update.
-type App struct {
-	win     *mygo.Window
-	iconPNG []byte
-	icon    ui.ImageSource
-
+type archiveState struct {
 	openSeq       int
 	formatSeq     int
 	pendingOpen   string
@@ -63,15 +59,14 @@ type App struct {
 	selDirty bool
 	table    ui.ListState
 	query    string
-	filter   int // 0 all, 1 changed, 2 warnings, 3 selected, 4 skipped
+	filter   int // 0 all, 1 changed, 2 warnings, 3 selected, 4 unselected, 5 skipped
 	viewRows []int
 
-	showCandidates bool
-	showExtract    bool
-	showPassword   bool
-	password       string
-	pendingPath    string
-	pendingFormat  archive.Format
+	showExtract   bool
+	showPassword  bool
+	password      string
+	pendingPath   string
+	pendingFormat archive.Format
 
 	archiveSize   int64
 	destPath      string
@@ -110,10 +105,15 @@ type App struct {
 
 	report     *extract.Report
 	showReport bool
+}
 
-	mode appMode
-
+type folderState struct {
 	folderSeq             int
+	folderBuildSeq        int
+	folderBuildRunning    bool
+	folderBuildDirty      bool
+	folderPlanning        bool
+	folderPlanner         *folder.Planner
 	folderRoot            string
 	folderRecursive       bool
 	folderLoading         bool
@@ -145,7 +145,19 @@ type App struct {
 	showFolderUnsupported bool
 	folderReport          folder.Report
 	folderReportUndo      bool
+}
 
+type App struct {
+	win     *mygo.Window
+	iconPNG []byte
+	icon    ui.ImageSource
+
+	mode appMode
+
+	archiveState
+	folderState
+
+	showCandidates bool
 	candidateDet   *encoding.Result
 	candidateApply func(encoding.ID)
 
@@ -160,30 +172,33 @@ type App struct {
 // New makes an empty app.
 func New() *App {
 	return &App{
-		sourceChoice:  string(encoding.Auto),
-		sourceEnc:     encoding.UTF8,
-		destEnc:       string(encoding.UTF8),
-		preserveTimes: true,
-		preservePerms: true,
-		skipJunk:      true,
-		conflict:      "rename",
-		destExists:    map[int]bool{},
-		entryEnc:      map[int]encoding.ID{},
-		entrySelect:   map[int]*string{},
-		treeCollapsed: map[string]bool{},
-		renderer:      settings.RendererCPU,
-
-		table:      ui.ListState{RowHeight: previewRowHeight},
-		folderList: ui.ListState{RowHeight: previewRowHeight},
-
-		mode:                modeArchive,
-		folderRecursive:     true,
-		folderSourceChoice:  string(encoding.Auto),
-		folderSourceEnc:     encoding.UTF8,
-		folderEntryEnc:      map[int]encoding.ID{},
-		folderEntrySelect:   map[int]*string{},
-		folderConflict:      "rename",
-		folderTreeCollapsed: map[string]bool{},
+		archiveState: archiveState{
+			sourceChoice:  string(encoding.Auto),
+			sourceEnc:     encoding.UTF8,
+			destEnc:       string(encoding.UTF8),
+			preserveTimes: true,
+			preservePerms: true,
+			skipJunk:      true,
+			conflict:      "rename",
+			destExists:    map[int]bool{},
+			entryEnc:      map[int]encoding.ID{},
+			entrySelect:   map[int]*string{},
+			treeCollapsed: map[string]bool{},
+			table:         ui.ListState{RowHeight: previewRowHeight},
+		},
+		folderState: folderState{
+			folderRecursive:     true,
+			folderSourceChoice:  string(encoding.Auto),
+			folderSourceEnc:     encoding.UTF8,
+			folderEntryEnc:      map[int]encoding.ID{},
+			folderEntrySelect:   map[int]*string{},
+			folderConflict:      "rename",
+			folderTreeCollapsed: map[string]bool{},
+			folderList:          ui.ListState{RowHeight: previewRowHeight},
+			folderPlanner:       folder.NewPlanner(),
+		},
+		mode:     modeArchive,
+		renderer: settings.RendererCPU,
 	}
 }
 
@@ -654,6 +669,7 @@ func (a *App) ScanFolder(root string, keepUndo bool) {
 				return
 			}
 			a.folderEntries = entries
+			a.folderPlanner = folder.NewPlanner()
 			a.folderDetection = det
 			a.folderSourceChoice = string(encoding.Auto)
 			a.folderSourceEnc = det.Best
@@ -682,19 +698,93 @@ func (a *App) setFolderRecursive(v bool) {
 	}
 }
 
+// rebuildFolder recomputes the folder plan. Headless tests run the plan
+// inline; the real app plans in the background and coalesces rapid changes so
+// the latest selection, encoding and conflict policy always win.
 func (a *App) rebuildFolder() {
+	if a.win == nil {
+		a.folderBuildRunning = false
+		a.folderBuildDirty = false
+		a.folderPlanning = false
+		a.folderRows, a.folderStats = a.buildFolderPlan()
+		return
+	}
+	if a.folderBuildRunning {
+		a.folderBuildDirty = true
+		a.folderPlanning = true
+		return
+	}
+	a.startFolderBuild()
+}
+
+// buildFolderPlan snapshots the inputs and builds one plan. The snapshot is
+// safe to hand to a background goroutine while the UI keeps editing the app.
+func (a *App) buildFolderPlan() ([]folder.Row, folder.Stats) {
 	policy := folder.KeepBoth
 	if a.folderConflict == "skip" {
 		policy = folder.SkipExisting
 	}
-	rows, stats := folder.Build(a.folderRoot, a.folderEntries, folder.Options{
+	entryEnc := make(map[int]encoding.ID, len(a.folderEntryEnc))
+	for k, v := range a.folderEntryEnc {
+		entryEnc[k] = v
+	}
+	selected := append([]bool(nil), a.folderChecked...)
+	if a.folderPlanner == nil {
+		a.folderPlanner = folder.NewPlanner()
+	}
+	return a.folderPlanner.Build(a.folderRoot, a.folderEntries, folder.Options{
 		Source:        a.folderSourceEnc,
-		EntryEncoding: a.folderEntryEnc,
-		Selected:      a.folderChecked,
+		EntryEncoding: entryEnc,
+		Selected:      selected,
 		Conflict:      policy,
 	})
-	a.folderRows = rows
-	a.folderStats = stats
+}
+
+func (a *App) startFolderBuild() {
+	a.folderBuildRunning = true
+	a.folderBuildDirty = false
+	a.folderPlanning = true
+	a.folderBuildSeq++
+	seq := a.folderBuildSeq
+	planner := a.folderPlanner
+	if planner == nil {
+		planner = folder.NewPlanner()
+		a.folderPlanner = planner
+	}
+	root := a.folderRoot
+	entries := a.folderEntries
+	source := a.folderSourceEnc
+	policy := folder.KeepBoth
+	if a.folderConflict == "skip" {
+		policy = folder.SkipExisting
+	}
+	entryEnc := make(map[int]encoding.ID, len(a.folderEntryEnc))
+	for k, v := range a.folderEntryEnc {
+		entryEnc[k] = v
+	}
+	selected := append([]bool(nil), a.folderChecked...)
+	go func() {
+		rows, stats := planner.Build(root, entries, folder.Options{
+			Source:        source,
+			EntryEncoding: entryEnc,
+			Selected:      selected,
+			Conflict:      policy,
+		})
+		a.update(func() {
+			if seq != a.folderBuildSeq {
+				return
+			}
+			a.folderBuildRunning = false
+			if a.folderBuildDirty {
+				a.folderBuildDirty = false
+				a.startFolderBuild()
+				return
+			}
+			a.folderPlanning = false
+			a.folderRows = rows
+			a.folderStats = stats
+		})
+	}()
 }
 
 func (a *App) setFolderSourceChoice(id string) {
@@ -753,42 +843,23 @@ func (a *App) filteredFolderRows() []int {
 	q := strings.ToLower(strings.TrimSpace(a.folderQuery))
 	out := make([]int, 0, len(a.folderRows))
 	for i, r := range a.folderRows {
-		if q != "" {
-			cur := strings.ToLower(strings.ToValidUTF8(r.Entry.Rel, "\uFFFD"))
-			outName := strings.ToLower(r.Output)
-			if !strings.Contains(cur, q) && !strings.Contains(outName, q) {
-				continue
-			}
+		state := previewRowState{
+			selected:      r.Selected,
+			active:        r.Selected,
+			skip:          r.Skip,
+			changedActive: r.Selected && r.Changed && !r.Skip,
+			warnings:      len(r.Warnings),
 		}
-		switch a.folderFilter {
-		case 1:
-			if !r.Changed || r.Skip || !r.Selected {
-				continue
-			}
-		case 2:
-			if !r.Selected || r.Skip || len(r.Warnings) == 0 {
-				continue
-			}
-		case 3:
-			if !r.Selected || r.Skip {
-				continue
-			}
-		case 4:
-			if r.Selected {
-				continue
-			}
-		case 5:
-			if !r.Selected || !r.Skip {
-				continue
-			}
+		if previewRowMatches(q, a.folderFilter, state,
+			strings.ToValidUTF8(r.Entry.Rel, "\uFFFD"), r.Output) {
+			out = append(out, i)
 		}
-		out = append(out, i)
 	}
 	return out
 }
 
 func (a *App) beginFolderRename() {
-	if a.folderRoot == "" || a.folderApplying || a.folderLoading {
+	if a.folderRoot == "" || a.folderApplying || a.folderLoading || a.folderPlanning {
 		return
 	}
 	if a.folderStats.Selected == 0 || a.folderStats.Changed == 0 {
@@ -869,36 +940,17 @@ func (a *App) filteredRows() []int {
 	q := strings.ToLower(strings.TrimSpace(a.query))
 	out := make([]int, 0, len(a.rows))
 	for i, r := range a.rows {
-		if q != "" {
-			if !strings.Contains(strings.ToLower(r.Name), q) &&
-				!strings.Contains(strings.ToLower(r.Naive), q) &&
-				!strings.Contains(strings.ToLower(r.Output), q) {
-				continue
-			}
+		checked := i < len(a.checked) && a.checked[i]
+		state := previewRowState{
+			selected:      r.Selected,
+			active:        checked,
+			skip:          r.Skip,
+			changedActive: r.Changed && !r.Skip,
+			warnings:      len(r.Warnings),
 		}
-		switch a.filter {
-		case 1:
-			if !r.Changed || r.Skip {
-				continue
-			}
-		case 2:
-			if !r.Selected || r.Skip || len(r.Warnings) == 0 {
-				continue
-			}
-		case 3:
-			if i >= len(a.checked) || !a.checked[i] || r.Skip {
-				continue
-			}
-		case 4:
-			if r.Selected {
-				continue
-			}
-		case 5:
-			if !r.Selected || !r.Skip {
-				continue
-			}
+		if previewRowMatches(q, a.filter, state, r.Name, r.Naive, r.Output) {
+			out = append(out, i)
 		}
-		out = append(out, i)
 	}
 	return out
 }

@@ -319,12 +319,18 @@ func (a *App) folderCard(c *ui.Context) {
 				ui.Text(c, filepath.Base(a.folderRoot)).FontSize(14).FontWeight(600).SingleLine()
 				ui.Text(c, a.folderRoot).FontSize(12).TextColor(tk.TextTertiary).SingleLine()
 			})
-			if a.folderLoading {
+			switch {
+			case a.folderLoading:
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
 					ui.Text(c, "扫描中…").FontSize(12).TextColor(tk.TextTertiary)
 				})
-			} else {
+			case a.folderPlanning:
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					feedback.Spin(c, feedback.SpinProps{Size: theme.Small}, nil)
+					ui.Text(c, "规划中…").FontSize(12).TextColor(tk.TextTertiary)
+				})
+			default:
 				display.Tag(c, fmt.Sprintf("%d 个项目", len(a.folderEntries)), display.TagProps{
 					Variant: display.TagBorderless, Color: display.TagGray, Size: theme.Small,
 				})
@@ -348,23 +354,8 @@ func (a *App) folderEncodingCard(c *ui.Context) {
 	tk := theme.TokensOf(c)
 	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Gap(10).Children(func() {
 		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					display.Text(c, "源编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
-					action.Button(c, "候选编码", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-						OnClick(func() {
-							a.OpenCandidates(&a.folderDetection, func(id encoding.ID) { a.setFolderSourceChoice(string(id)) })
-						})
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					selectMenuLabeled(c, &a.folderSourceChoice, sourceOptions(a.folderDetection), 280, "", func(v string) {
-						a.setFolderSourceChoice(v)
-					})
-					detectionTag(c, a.folderDetection, a.folderSourceChoice == string(encoding.Auto))
-				})
-				if a.folderDetection.Reason != "" && !a.folderDetection.ASCIIOnly {
-					ui.Text(c, a.folderDetection.Reason).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				}
+			sourceEncodingColumn(c, tk, a.folderDetection, &a.folderSourceChoice, a.setFolderSourceChoice, func() {
+				a.OpenCandidates(&a.folderDetection, func(id encoding.ID) { a.setFolderSourceChoice(string(id)) })
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 				display.Text(c, "已有同名文件时", display.TextProps{FontSize: 12, Type: display.TextSecondary})
@@ -376,51 +367,20 @@ func (a *App) folderEncodingCard(c *ui.Context) {
 					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 			})
 		})
-		if !a.folderDetection.ASCIIOnly && a.folderDetection.Confidence < 0.6 {
-			feedback.Alert(c, "自动检测不确定", feedback.AlertProps{
-				Type:        feedback.Warning,
-				Description: "候选编码的得分很接近。请点“候选编码”，看哪个样例最像正常文件名。",
-			})
-		}
+		confidenceAlert(c, a.folderDetection)
 	})
 }
 
 func (a *App) folderToolbar(c *ui.Context) {
 	a.folderViewRows = a.filteredFolderRows()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
-			field.SearchBar(c, &a.folderQuery, field.SearchBarProps{
-				Placeholder: "搜索路径…", Size: theme.Middle,
-			})
-		})
-		for i, label := range []string{"全部", "有变化", "有警告", "已选", "未选", "跳过"} {
-			variant := action.Text
-			if a.folderFilter == i {
-				variant = action.Primary
-			}
-			if action.Button(c, label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
-				a.folderFilter = i
-			}
-		}
-		for _, mode := range []struct {
-			label string
-			tree  bool
-		}{{"平铺", false}, {"树形", true}} {
-			variant := action.Text
-			if a.folderTreeMode == mode.tree {
-				variant = action.Primary
-			}
-			if action.Button(c, mode.label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
-				a.folderTreeMode = mode.tree
-			}
-		}
-		ui.Box(c).Grow(1)
-		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-			OnClick(func() { a.folderSetAll(true) })
-		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-			OnClick(func() { a.folderSetAll(false) })
-		action.Button(c, "只选需修复", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-			OnClick(a.folderSelectNeedsRepair)
+	previewToolbar(c, previewToolbarOptions{
+		query: &a.folderQuery, queryPlaceholder: "搜索路径…",
+		filter: &a.folderFilter, treeMode: &a.folderTreeMode,
+		setAll: a.folderSetAll,
+		trailing: func(c *ui.Context) {
+			action.Button(c, "只选需修复", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
+				OnClick(a.folderSelectNeedsRepair)
+		},
 	})
 }
 
@@ -444,7 +404,7 @@ func (a *App) folderTable(c *ui.Context) {
 				choice.Checkbox(c.Key(idx), &a.folderChecked[idx], "", choice.CheckboxProps{Size: 16}).
 					OnChange(func() { a.folderSelDirty = true })
 			case 1:
-				label, color := folderStatus(r, tk)
+				label, color := previewStatus(r.Selected, r.Skip, r.Changed, len(r.Warnings), tk)
 				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
 			case 2:
 				name := strings.ToValidUTF8(r.Entry.Rel, "\uFFFD")
@@ -483,21 +443,6 @@ func (a *App) folderTable(c *ui.Context) {
 	})
 }
 
-func folderStatus(r folder.Row, tk *theme.Tokens) (string, ui.Color) {
-	switch {
-	case !r.Selected:
-		return "未选", tk.TextTertiary
-	case r.Skip:
-		return "跳过", tk.TextTertiary
-	case len(r.Warnings) > 0:
-		return "警告", tk.Warning
-	case r.Changed:
-		return "修复", tk.Primary
-	default:
-		return "正常", tk.TextTertiary
-	}
-}
-
 func (a *App) folderEntrySourceSelect(c *ui.Context, idx int, r folder.Row, width float32) {
 	current := a.folderEntrySelectValue(idx, r)
 	label := "全局"
@@ -508,10 +453,9 @@ func (a *App) folderEntrySourceSelect(c *ui.Context, idx int, r folder.Row, widt
 	if label != "全局" {
 		tip = "此文件单独使用 " + encoding.Label(r.Override)
 	}
-	c.Key(fmt.Sprintf("folder-enc-%d", idx))
-	selectMenuLabeled(c, current, entryEncodingOptions(), width, label, func(v string) {
+	entryEncodingSelect(c, fmt.Sprintf("folder-enc-%d", idx), current, width, label, tip, func(v string) {
 		a.setFolderEntryEncoding(idx, encoding.ID(v))
-	}).Tooltip(tip)
+	})
 }
 
 func folderConflictOptions() []field.SelectOption {
@@ -547,7 +491,7 @@ func (a *App) folderFooter(c *ui.Context) {
 				OnClick(a.undoFolderRename)
 		}
 		action.Button(c, "开始重命名", action.ButtonProps{Variant: action.Primary, Size: theme.Large}).
-			Disabled(a.folderLoading || a.folderStats.Selected == 0 || a.folderStats.Changed == 0).
+			Disabled(a.folderLoading || a.folderPlanning || a.folderStats.Selected == 0 || a.folderStats.Changed == 0).
 			OnClick(a.beginFolderRename)
 	})
 }
@@ -589,23 +533,8 @@ func (a *App) encodingCard(c *ui.Context) {
 	tk := theme.TokensOf(c)
 	layout.Block(c, layout.BlockProps{Variant: layout.BlockOutlined}).Padding(12, 14).Gap(10).Children(func() {
 		ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					display.Text(c, "源编码", display.TextProps{FontSize: 12, Type: display.TextSecondary})
-					action.Button(c, "候选编码", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-						OnClick(func() {
-							a.OpenCandidates(&a.detection, func(id encoding.ID) { a.setSourceChoice(string(id)) })
-						})
-				})
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					selectMenuLabeled(c, &a.sourceChoice, sourceOptions(a.detection), 280, "", func(v string) {
-						a.setSourceChoice(v)
-					})
-					detectionTag(c, a.detection, a.sourceChoice == string(encoding.Auto))
-				})
-				if a.detection.Reason != "" && !a.detection.ASCIIOnly {
-					ui.Text(c, a.detection.Reason).FontSize(11).TextColor(tk.TextTertiary).SingleLine()
-				}
+			sourceEncodingColumn(c, tk, a.detection, &a.sourceChoice, a.setSourceChoice, func() {
+				a.OpenCandidates(&a.detection, func(id encoding.ID) { a.setSourceChoice(string(id)) })
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -623,12 +552,7 @@ func (a *App) encodingCard(c *ui.Context) {
 					FontSize(11).TextColor(tk.TextTertiary).SingleLine()
 			})
 		})
-		if !a.detection.ASCIIOnly && a.detection.Confidence < 0.6 {
-			feedback.Alert(c, "自动检测不确定", feedback.AlertProps{
-				Type:        feedback.Warning,
-				Description: "候选编码的得分很接近。请点“候选编码”，看哪个样例最像正常文件名。",
-			})
-		}
+		confidenceAlert(c, a.detection)
 	})
 }
 
@@ -734,38 +658,10 @@ func destOptions() []field.SelectOption {
 
 func (a *App) toolbar(c *ui.Context) {
 	a.viewRows = a.filteredRows()
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Width(260).AlignItems(ui.Stretch).Children(func() {
-			field.SearchBar(c, &a.query, field.SearchBarProps{
-				Placeholder: "搜索文件名…", Size: theme.Middle,
-			})
-		})
-		for i, label := range []string{"全部", "有变化", "有警告", "已选", "未选", "跳过"} {
-			variant := action.Text
-			if a.filter == i {
-				variant = action.Primary
-			}
-			if action.Button(c, label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
-				a.filter = i
-			}
-		}
-		for _, mode := range []struct {
-			label string
-			tree  bool
-		}{{"平铺", false}, {"树形", true}} {
-			variant := action.Text
-			if a.treeMode == mode.tree {
-				variant = action.Primary
-			}
-			if action.Button(c, mode.label, action.ButtonProps{Variant: variant, Size: theme.Small}).Clicked() {
-				a.treeMode = mode.tree
-			}
-		}
-		ui.Box(c).Grow(1)
-		action.Button(c, "全选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-			OnClick(func() { a.setAll(true) })
-		action.Button(c, "全不选", action.ButtonProps{Variant: action.Text, Size: theme.Small}).
-			OnClick(func() { a.setAll(false) })
+	previewToolbar(c, previewToolbarOptions{
+		query: &a.query, queryPlaceholder: "搜索文件名…",
+		filter: &a.filter, treeMode: &a.treeMode,
+		setAll: a.setAll,
 	})
 }
 
@@ -791,7 +687,7 @@ func (a *App) tableCard(c *ui.Context) {
 				choice.Checkbox(c.Key(idx), &a.checked[idx], "", choice.CheckboxProps{Size: 16}).
 					OnChange(func() { a.selDirty = true })
 			case 1:
-				label, color := rowStatus(r, tk)
+				label, color := previewStatus(r.Selected, r.Skip, r.Changed, len(r.Warnings), tk)
 				ui.Text(c, label).FontSize(12).TextColor(color).SingleLine()
 			case 2:
 				if a.destChecked == a.destPath && a.destExists[idx] && !r.Skip {
@@ -844,21 +740,6 @@ func (a *App) tableCard(c *ui.Context) {
 	})
 }
 
-func rowStatus(r extract.Row, tk *theme.Tokens) (string, ui.Color) {
-	switch {
-	case !r.Selected:
-		return "未选", tk.TextTertiary
-	case r.Skip:
-		return "跳过", tk.TextTertiary
-	case len(r.Warnings) > 0:
-		return "警告", tk.Warning
-	case r.Changed:
-		return "修复", tk.Primary
-	default:
-		return "正常", tk.TextTertiary
-	}
-}
-
 func (a *App) entrySourceSelect(c *ui.Context, idx int, r extract.Row, width float32) {
 	current := a.entrySelectValue(idx, r)
 	label := entryEncodingLabel(r)
@@ -871,10 +752,9 @@ func (a *App) entrySourceSelect(c *ui.Context, idx int, r extract.Row, width flo
 	case r.Entry.NameUTF8 || r.Entry.UnicodeName != "":
 		tip = "此文件已是 UTF-8"
 	}
-	c.Key(fmt.Sprintf("entry-enc-%d", idx))
-	selectMenuLabeled(c, current, entryEncodingOptions(), width, label, func(v string) {
+	entryEncodingSelect(c, fmt.Sprintf("entry-enc-%d", idx), current, width, label, tip, func(v string) {
 		a.setEntryEncoding(idx, encoding.ID(v))
-	}).Tooltip(tip)
+	})
 }
 
 // entrySelectValue keeps the per-row dropdown's value across builds. A local

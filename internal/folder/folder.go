@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -205,8 +206,52 @@ func Detect(entries []Entry) encoding.Result {
 	}
 }
 
+// Planner builds rename plans and caches decoded names across rebuilds.
+// The zero value is ready to use.
+type Planner struct {
+	mu    sync.Mutex
+	cache map[nameKey]decodedName
+}
+
+type nameKey struct {
+	raw              string
+	source, override encoding.ID
+}
+
+type decodedName struct {
+	name, naive string
+	warnings    []string
+}
+
+func NewPlanner() *Planner {
+	return &Planner{cache: map[nameKey]decodedName{}}
+}
+
+func (p *Planner) decode(raw string, source, override encoding.ID) (string, string, []string) {
+	key := nameKey{raw: raw, source: source, override: override}
+	p.mu.Lock()
+	if d, ok := p.cache[key]; ok {
+		p.mu.Unlock()
+		return d.name, d.naive, d.warnings
+	}
+	p.mu.Unlock()
+	name, naive, warnings := decode(raw, source, override)
+	p.mu.Lock()
+	if p.cache == nil {
+		p.cache = map[nameKey]decodedName{}
+	}
+	p.cache[key] = decodedName{name: name, naive: naive, warnings: warnings}
+	p.mu.Unlock()
+	return name, naive, warnings
+}
+
 // Build decodes names and plans the renames. The root is only read.
 func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
+	return NewPlanner().Build(root, entries, opt)
+}
+
+// Build is Build with a decoded-name cache.
+func (p *Planner) Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 	root = filepath.Clean(root)
 	source := opt.Source
 	if source == "" || source == encoding.Auto {
@@ -222,6 +267,12 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 	rows := make([]Row, 0, len(entries))
 	stats := Stats{Total: len(entries)}
 
+	decoded := make([]decodedName, len(entries))
+	for i, e := range entries {
+		name, naive, warnings := p.decode(e.Name, source, opt.EntryEncoding[i])
+		decoded[i] = decodedName{name: name, naive: naive, warnings: warnings}
+	}
+
 	// moving holds the current paths that will be freed by a rename. A target
 	// that currently exists is not a conflict when that target is itself
 	// moving away.
@@ -230,12 +281,37 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 		if !selected(i) {
 			continue
 		}
-		override := opt.EntryEncoding[i]
-		name, _, _ := decode(e.Name, source, override)
-		target, ok := sanitizeComponent(name)
+		target, ok := sanitizeComponent(decoded[i].name)
 		if ok && target != e.Name {
 			moving[e.Rel] = true
 		}
+	}
+
+	// Snapshot each parent directory once instead of Lstat-ing every target.
+	dirCache := make(map[string]map[string]bool)
+	exists := func(rel string) bool {
+		dir, base := path.Split(rel)
+		dir = strings.TrimSuffix(dir, "/")
+		if dir == "" {
+			dir = "."
+		}
+		names, ok := dirCache[dir]
+		if !ok {
+			names = map[string]bool{}
+			if ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir))); err == nil {
+				for _, ent := range ents {
+					names[ent.Name()] = true
+				}
+			} else {
+				names = nil
+			}
+			dirCache[dir] = names
+		}
+		if names == nil {
+			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+			return err == nil
+		}
+		return names[base]
 	}
 
 	// dirMap maps an old directory path to the path its children will show
@@ -244,7 +320,7 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 	used := make(map[string]bool, len(entries))
 	for i, e := range entries {
 		override := opt.EntryEncoding[i]
-		name, naive, warnings := decode(e.Name, source, override)
+		name, naive, warnings := decoded[i].name, decoded[i].naive, decoded[i].warnings
 		sel := selected(i)
 		row := Row{
 			Entry: e, Name: name, Naive: naive, Output: e.Rel, ApplyOutput: e.Rel,
@@ -289,16 +365,14 @@ func Build(root string, entries []Entry, opt Options) ([]Row, Stats) {
 		} else {
 			applyTarget := row.ApplyOutput
 			blocked := used[applyTarget]
-			if !blocked {
-				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(applyTarget))); err == nil && !moving[applyTarget] {
-					blocked = true
-				}
+			if !blocked && exists(applyTarget) && !moving[applyTarget] {
+				blocked = true
 			}
 			if blocked {
 				if opt.Conflict == SkipExisting {
 					row.Skip = true
 				} else {
-					applyTarget = uniqueRel(applyTarget, e.IsDir, used, moving, root)
+					applyTarget = uniqueRel(applyTarget, e.IsDir, used, moving, exists)
 					row.ApplyOutput = applyTarget
 					row.Output = joinRel(newParent, path.Base(applyTarget))
 				}
@@ -481,7 +555,7 @@ func joinRel(dir, name string) string {
 
 // uniqueRel adds " (1)", " (2)" and so on until the path is free in used and
 // on disk, ignoring paths that are moving away.
-func uniqueRel(rel string, isDir bool, used map[string]bool, moving map[string]bool, root string) string {
+func uniqueRel(rel string, isDir bool, used map[string]bool, moving map[string]bool, exists func(string) bool) string {
 	dir, base := path.Split(rel)
 	ext := ""
 	if !isDir {
@@ -493,7 +567,7 @@ func uniqueRel(rel string, isDir bool, used map[string]bool, moving map[string]b
 		if used[candidate] {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(candidate))); err == nil && !moving[candidate] {
+		if exists(candidate) && !moving[candidate] {
 			continue
 		}
 		return candidate

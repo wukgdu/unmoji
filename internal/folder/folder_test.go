@@ -478,3 +478,36 @@ func TestScanNonRecursiveKeepsDirectChildren(t *testing.T) {
 		}
 	}
 }
+
+func TestPlannerCachesDecodedNamesAndRefreshesDiskState(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("raw-byte file names are a Linux case")
+	}
+	root := t.TempDir()
+	raw := gbkName(t, "报告.txt")
+	writeFile(t, filepath.Join(root, raw), "hello")
+	entries, err := Scan(root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planner := NewPlanner()
+	opt := Options{Source: encoding.GBK, Conflict: KeepBoth}
+	rows, _ := planner.Build(root, entries, opt)
+	if len(rows) != 1 || rows[0].Name != "报告.txt" || !rows[0].Changed {
+		t.Fatalf("first plan = %+v", rows)
+	}
+	cached := len(planner.cache)
+	if cached == 0 {
+		t.Fatal("planner did not cache any decoded names")
+	}
+	// Rebuilding without changing names reuses the cache. A new conflicting
+	// file on disk must still be seen by the next plan.
+	writeFile(t, filepath.Join(root, "报告.txt"), "other")
+	rows, _ = planner.Build(root, entries, opt)
+	if len(planner.cache) != cached {
+		t.Fatalf("cache entries = %d, want %d after repeated build", len(planner.cache), cached)
+	}
+	if len(rows) != 1 || rows[0].Output != "报告 (1).txt" {
+		t.Fatalf("conflict plan = %q, want 报告 (1).txt", rows[0].Output)
+	}
+}
